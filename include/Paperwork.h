@@ -10,7 +10,8 @@
 constexpr float kPaperworkHitboxInset = 0.22f;
 constexpr float kPaperworkGridTop = 205.0f / 1685.0f;
 constexpr float kPaperworkSlideSeconds = 0.72f;
-constexpr float kPaperworkPenaltyFeedbackSeconds = 1.35f;
+constexpr float kPaperworkMistakeFeedbackSeconds = 1.35f;
+constexpr int kPaperworkSheetsPerMistake = 5;
 
 void assignDailyPaperwork(GameState& state, const std::vector<std::string>& pngFilenames);
 
@@ -25,7 +26,7 @@ void clickPaperworkSlot(GameState& state, int slot);
 void updatePaperwork(GameState& state, float deltaTime);
 
 void restartDailyPaperwork(GameState& state);
-std::size_t appendPhonePaperwork(GameState& state, std::size_t count);
-std::size_t pendingPhonePaperwork(const GameState& state);
+void appendPaperwork(GameState& state, std::size_t count);
+std::size_t pendingExtraPaperwork(const GameState& state);
 
 const PaperSheet* currentPaperSheet(const GameState& state);

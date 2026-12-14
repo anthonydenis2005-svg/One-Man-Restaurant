@@ -1,7 +1,6 @@
 #include "ScreenUI.h"
 #include "Game.h"
 #include "Paperwork.h"
-#include "ShiftClock.h"
 
 #include <GLFW/glfw3.h>
 
@@ -380,7 +379,7 @@ void menu(ScreenUI& ui, const Layout& layout, const GameState& game,
     else if (game.gameOver)
         subtitle = "CUSTOMER SATISFACTION REACHED ZERO";
     else if (game.shiftCompleted)
-        subtitle = "6:00 PM - END OF SHIFT REPORT";
+        subtitle = "END OF SHIFT REPORT";
 
     pixelText(ui, "ONE MAN RESTAURANT", layout.centerX,
               paperY + 37*s, 1.85f*s, kMuted, true);
@@ -439,12 +438,7 @@ void hud(ScreenUI& ui, const Layout& layout, const GameState& game,
     char dayLabel[32]{};
     std::snprintf(dayLabel, sizeof(dayLabel), "Day %d", game.currentDay);
     rectangle(ui, x + 151*s, stressY - 7*s, 68*s, 36*s, hudPanel);
-    pixelText(ui, dayLabel, x + 185*s, stressY - 2*s, 1.5f*s, kWhite, true);
-    const int clockMinutes = static_cast<int>(getShiftClockHour(game) * 60.0f);
-    const int hour = clockMinutes / 60 - 12;
-    char clockLabel[24]{};
-    std::snprintf(clockLabel, sizeof(clockLabel), "%d:%02d PM", hour == 0 ? 12 : hour, clockMinutes % 60);
-    pixelText(ui, clockLabel, x + 185*s, stressY + 13*s, 1.15f*s, kWhite, true);
+    pixelText(ui, dayLabel, x + 185*s, stressY + 5*s, 1.5f*s, kWhite, true);
     const int stress = getStressLevel(game);
     for (int i=0; i<4; ++i) {
         const float bx = stressX + i*32*s;
@@ -457,48 +451,18 @@ void hud(ScreenUI& ui, const Layout& layout, const GameState& game,
 
     pixelText(ui, "STRESS", x, stressY + 13*s, 1.15f*s, kWhite);
 
-    const std::size_t extraPages = pendingPhonePaperwork(game);
-    if (extraPages > 0) {
-        char paperwork[64]{};
-        std::snprintf(paperwork, sizeof(paperwork), "REQUIRED PAGES: %zu", extraPages);
-        rectangle(ui, x - 9*s, stressY + 35*s, 228*s, 29*s, hudPanel);
-        pixelText(ui, paperwork, x, stressY + 41*s, 1.35f*s, kWhite);
-    }
+    const float tempY = stressY + 40*s;
+    char temperature[16]{};
+    std::snprintf(temperature, sizeof(temperature), "%d F",
+                  static_cast<int>(game.customers.roomTemp));
+    rectangle(ui, x - 9*s, tempY - 5*s, 78*s, 30*s, hudPanel);
+    pixelText(ui, temperature, x + 30*s, tempY, 1.65f*s, kWhite, true);
 
-    const char* incident = nullptr;
-    if (game.customers.kidWithForkActive)
-        incident = "FORK KID - TURN OFF BREAKER";
-    else if (game.customers.trenchcoatKidsActive && !game.customers.beerTapOff)
-        incident = "TRENCH-COAT KIDS - TURN OFF ALCOHOL";
-    else if (game.customers.smellyCustomerActive && !game.customers.smellyCustomerWashed)
-        incident = "SMELLY CUSTOMER - USE SPRINKLERS";
-    else if (game.customers.sodaHogActive && !game.customers.sodaMachineOff && !game.sprinklersRunning())
-        incident = "SODA HOG - TURN OFF SODA";
-    if (incident) {
-        constexpr float panelWidth = 530.0f;
-        const float center = layout.width * 0.5f;
-        rectangle(ui, center - panelWidth * s * 0.5f, 14*s, panelWidth*s, 36*s, hudPanel);
-        pixelText(ui, incident, center, 23*s, 1.65f*s, kWhite, true);
-    }
-
-    if (game.phoneTimeLeft > 0.0f || game.missedCallNoticeTime > 0.0f) {
-        char phoneStatus[70]{};
-        if (game.phoneTimeLeft > 0.0f) {
-            std::snprintf(phoneStatus, sizeof(phoneStatus), "PHONE RINGING - ANSWER IN %d S",
-                          static_cast<int>(std::ceil(game.phoneTimeLeft)));
-        } else {
-            std::snprintf(phoneStatus, sizeof(phoneStatus), "MISSED CALL - %zu PAGES ADDED", game.missedCallPageCount);
-        }
-        const float center = layout.width * 0.5f;
-        const float bannerY = incident ? 55.0f*s : 14.0f*s;
-        rectangle(ui, center - 265*s, bannerY, 530*s, 36*s, hudPanel);
-        pixelText(ui, phoneStatus, center, bannerY + 9*s, 1.65f*s, kWhite, true);
-    }
-
-    if (game.paperworkPenaltyFeedback > 0.0f) {
-        const float fade = std::min(1.0f, game.paperworkPenaltyFeedback / 0.4f);
-        const float rise = (1.35f - game.paperworkPenaltyFeedback) * 18.0f * s;
-        const char* feedback = game.activePaperIndex >= game.dailyPaperworkCount ? "CHECK REQUIRED BOXES" : "-PENALTY";
+    if (game.paperworkMistakeFeedback > 0.0f) {
+        const float fade = std::min(1.0f, game.paperworkMistakeFeedback / 0.4f);
+        const float rise = (kPaperworkMistakeFeedbackSeconds - game.paperworkMistakeFeedback) * 18.0f * s;
+        char feedback[24]{};
+        std::snprintf(feedback, sizeof(feedback), "+%d SHEETS", kPaperworkSheetsPerMistake);
         pixelText(ui, feedback, layout.width * 0.50f,
                   layout.height * 0.42f - rise, 2.8f*s,
                   Color{0.98f, 0.18f, 0.15f, fade}, true);

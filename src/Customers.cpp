@@ -27,6 +27,8 @@ const std::array<glm::vec3, 2> kArrivalRoute{{
 }};
 const glm::vec3 kCashierPosition{1.24f, 0.0f, 1.14f};
 const glm::vec3 kOutletPosition{-5.95f, 0.0f, 1.12f};
+const glm::vec3 kSodaAislePosition{2.0f, 0.0f, 2.35f};
+const glm::vec3 kSodaMachinePosition{6.65f, 0.0f, 1.46f};
 
 std::mt19937& randomGenerator() {
     static std::mt19937 generator(std::random_device{}());
@@ -55,20 +57,30 @@ void planShiftQueue(RestaurantCustomers& customers, std::uint64_t specialTarget)
     customers.shiftQueue.assign(kShiftQueueSize, CustomerKind::Generic);
     const std::size_t first = kRegularSlotsAtEachEnd;
     const std::size_t end = customers.shiftQueue.size() - kRegularSlotsAtEachEnd;
-    const std::size_t capacity = end - first;
-    std::size_t remaining = static_cast<std::size_t>(std::min<std::uint64_t>(specialTarget, capacity));
-    const float probability = static_cast<float>(remaining) / capacity;
-    for (std::size_t slot = first; slot < end && remaining > 0; ++slot) {
-        if (randomFloat(0.0f, 1.0f) < probability) {
-            customers.shiftQueue[slot] = kSpecialKinds[(slot + 1) % kSpecialKinds.size()];
-            --remaining;
-        }
+    const std::size_t kindCount = kSpecialKinds.size();
+    std::array<std::size_t, kSpecialKinds.size()> kindOrder{};
+    for (std::size_t i = 0; i < kindCount; ++i)
+        kindOrder[i] = i;
+    std::shuffle(kindOrder.begin(), kindOrder.end(), randomGenerator());
+
+    for (std::size_t i = 0; i < kindCount; ++i) {
+        const std::size_t sectionStart = first + i * (kindCount + 1);
+        const std::size_t firstKind = (sectionStart + 1) % kindCount;
+        const std::size_t offset = (kindOrder[i] + kindCount - firstKind) % kindCount;
+        customers.shiftQueue[sectionStart + offset] = kSpecialKinds[kindOrder[i]];
     }
+
+    const auto totalSpecials = std::clamp<std::uint64_t>(specialTarget, kindCount, end - first);
+    std::size_t remaining = static_cast<std::size_t>(totalSpecials) - kindCount;
+    std::size_t emptySlots = end - first - kindCount;
     for (std::size_t slot = first; slot < end && remaining > 0; ++slot) {
-        if (customers.shiftQueue[slot] == CustomerKind::Generic) {
-            customers.shiftQueue[slot] = kSpecialKinds[(slot + 1) % kSpecialKinds.size()];
+        if (customers.shiftQueue[slot] != CustomerKind::Generic) continue;
+        const float probability = static_cast<float>(remaining) / emptySlots;
+        if (randomFloat(0.0f, 1.0f) < probability) {
+            customers.shiftQueue[slot] = kSpecialKinds[(slot + 1) % kindCount];
             --remaining;
         }
+        --emptySlots;
     }
 }
 
@@ -89,6 +101,8 @@ void addGroup(RestaurantCustomers& customers, unsigned int count) {
         const glm::vec3 spawn(firstX + kQueueSpacing * static_cast<float>(i), 0.0f, spawnZ);
         RestaurantVisitor visitor = makeVisitor(customers, spawn);
         visitor.kind = customers.shiftQueue[customers.nextArrival++];
+        if (visitor.kind == CustomerKind::SodaHog)
+            visitor.phase = RestaurantVisitor::Phase::ApproachingSodaMachine;
         customers.visitors.push_back(visitor);
         if (!canAdmitNext(customers)) break;
     }
@@ -112,6 +126,32 @@ bool moveToward(RestaurantVisitor& visitor, const glm::vec3& target, float delta
         return true;
     }
     return false;
+}
+
+void updateSodaHog(RestaurantVisitor& visitor, CustomerState& customers, float deltaTime) {
+    using Phase = RestaurantVisitor::Phase;
+    if (visitor.phase == Phase::ApproachingSodaMachine) {
+        if (visitor.routeStep == 0) {
+            if (moveToward(visitor, kSodaAislePosition, deltaTime))
+                ++visitor.routeStep;
+        } else if (moveToward(visitor, kSodaMachinePosition, deltaTime)) {
+            visitor.phase = Phase::AtSodaMachine;
+            visitor.direction = glm::vec3(1.0f, 0.0f, 0.0f);
+            customers.sodaHogActive = true;
+        }
+    } else if (visitor.phase == Phase::AtSodaMachine) {
+        visitor.waitTime += deltaTime;
+        if (visitor.waitTime >= visitor.serviceDuration) {
+            customers.sodaHogActive = false;
+            visitor.phase = Phase::Leaving;
+            visitor.routeStep = 0;
+        }
+    } else if (visitor.routeStep == 0) {
+        if (moveToward(visitor, kSodaAislePosition, deltaTime))
+            ++visitor.routeStep;
+    } else {
+        moveToward(visitor, visitor.spawnPosition, deltaTime);
+    }
 }
 
 glm::vec3 queuePosition(unsigned int position) {
@@ -162,6 +202,25 @@ void resetRestaurantCustomers(RestaurantCustomers& customers) {
     customers = RestaurantCustomers{};
 }
 
+bool evacuateRestaurant(RestaurantCustomers& customers, GameState& game) {
+    if (game.isPaused || game.gameOver || game.shiftCompleted || customers.visitors.empty())
+        return false;
+
+    customers.visitors.clear();
+    customers.spawnTimer = 0.0f;
+    customers.pendingArrivalSounds = 0;
+    customers.pendingServiceSounds = 0;
+    game.customers.sodaHogActive = false;
+    game.customers.trenchcoatKidsAtCashier = false;
+    game.customers.smellyCustomerActive = false;
+    game.customers.smellyCustomerWashed = false;
+    game.customers.kidWithForkActive = false;
+    game.customers.kidWithForkTimer = 0.0f;
+    game.customers.oldManTeethTriggered = false;
+    applyHappinessDelta(game, -20.0f, false, "Emergency evacuation!");
+    return true;
+}
+
 void updateRestaurantCustomers(RestaurantCustomers& customers, GameState& game, float deltaTime) {
     if (deltaTime <= 0.0f || game.isPaused || game.gameOver || game.shiftCompleted) return;
 
@@ -176,8 +235,10 @@ void updateRestaurantCustomers(RestaurantCustomers& customers, GameState& game, 
     unsigned int waiting = countVisitors(customers, Phase::Waiting);
     const unsigned int approaching = countVisitors(customers, Phase::Entering);
     const unsigned int lineSize = waiting + approaching;
-    if (customers.spawnTimer >= customers.nextSpawnDelay && lineSize < kMaxLineSize && canAdmitNext(customers)) {
-        const unsigned int groupSize = randomInt(1, std::min(3u, kMaxLineSize - lineSize));
+    if (customers.spawnTimer >= customers.nextSpawnDelay && canAdmitNext(customers) &&
+        (lineSize < kMaxLineSize || customers.shiftQueue[customers.nextArrival] == CustomerKind::SodaHog)) {
+        const unsigned int groupSize = lineSize < kMaxLineSize
+            ? randomInt(1, std::min(3u, kMaxLineSize - lineSize)) : 1;
         addGroup(customers, groupSize);
         customers.spawnTimer = 0.0f;
         customers.nextSpawnDelay = randomFloat(2.4f, 6.2f);
@@ -188,6 +249,10 @@ void updateRestaurantCustomers(RestaurantCustomers& customers, GameState& game, 
     const RestaurantVisitor* previousArrival = nullptr;
     for (RestaurantVisitor& visitor : customers.visitors) {
         visitor.moving = false;
+        if (visitor.kind == CustomerKind::SodaHog) {
+            updateSodaHog(visitor, game.customers, deltaTime);
+            continue;
+        }
         if (visitor.phase == Phase::Leaving) {
             if (visitor.kind == CustomerKind::ForkKid && visitor.routeStep < kArrivalRoute.size()) {
                 const glm::vec3& waypoint = kArrivalRoute[kArrivalRoute.size() - 1 - visitor.routeStep];
@@ -229,8 +294,6 @@ void updateRestaurantCustomers(RestaurantCustomers& customers, GameState& game, 
                 if (visitor.routeStep > kArrivalRoute.size() + 1) {
                     visitor.phase = Phase::Waiting;
                     ++waiting;
-                    if (visitor.kind == CustomerKind::SodaHog)
-                        game.customers.sodaHogActive = true;
                     if (visitor.kind == CustomerKind::Smelly) {
                         game.customers.smellyCustomerActive = true;
                         game.customers.smellyCustomerWashed = false;
@@ -243,26 +306,22 @@ void updateRestaurantCustomers(RestaurantCustomers& customers, GameState& game, 
             if (lineIndex == 0) {
                 visitor.waitTime += deltaTime;
                 if (visitor.kind == CustomerKind::TrenchcoatKids)
-                    game.customers.trenchcoatKidsActive = true;
+                    game.customers.trenchcoatKidsAtCashier = true;
+                if (visitor.kind == CustomerKind::OldMan && visitor.teethThrowTime < 0.8f) {
+                    if (visitor.teethThrowTime == 0.0f)
+                        game.customers.oldManTeethTriggered = true;
+                    visitor.teethThrowTime = std::min(0.8f, visitor.teethThrowTime + deltaTime);
+                }
                 if (visitor.waitTime >= visitor.serviceDuration && (waiting > kMinLineSize || !lineCanRefill)) {
-                    if (visitor.kind == CustomerKind::OldMan && visitor.teethThrowTime < 0.8f) {
-                        if (visitor.teethThrowTime == 0.0f)
-                            game.customers.oldManTeethTriggered = true;
-                        visitor.teethThrowTime += deltaTime;
-                        ++lineIndex;
-                        continue;
-                    }
                     visitor.phase = Phase::Leaving;
                     --waiting;
                     ++customers.totalServed;
                     ++customers.pendingServiceSounds;
                     onCustomerServed(game);
-                    if (visitor.kind == CustomerKind::SodaHog)
-                        game.customers.sodaHogActive = false;
                     if (visitor.kind == CustomerKind::Smelly)
                         game.customers.smellyCustomerActive = false;
                     if (visitor.kind == CustomerKind::TrenchcoatKids)
-                        game.customers.trenchcoatKidsActive = false;
+                        game.customers.trenchcoatKidsAtCashier = false;
                     continue;
                 }
             }

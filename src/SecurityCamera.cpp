@@ -65,6 +65,10 @@ bool SecurityCamera::available() const {
     return framebuffer_ != 0 && !views_.empty();
 }
 
+bool SecurityCamera::showsSodaArea() const {
+    return available() && views_[activeView_].name == "Soda Camera";
+}
+
 void SecurityCamera::nextView() {
     if (!available()) return;
     activeView_ = (activeView_ + 1) % views_.size();

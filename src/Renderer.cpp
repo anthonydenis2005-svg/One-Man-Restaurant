@@ -858,7 +858,8 @@ void renderRestaurantCharacters(
     const GameState& game,
     const std::vector<Part>& employeeParts,
     const RestaurantCustomers& customers,
-    const glm::mat4& cameraViewProjection
+    const glm::mat4& cameraViewProjection,
+    bool showSodaHog
 ) {
     glUseProgram(renderer.program);
     glUniformMatrix4fv(renderer.viewProjectionLocation, 1, GL_FALSE,
@@ -902,6 +903,7 @@ void renderRestaurantCharacters(
         draw(employeeParts, model, false, 0.0f);
     }
     for (const RestaurantVisitor& visitor : customers.visitors) {
+        if (visitor.kind == CustomerKind::SodaHog && !showSodaHog) continue;
         const float bob = visitor.moving ? 0.07f * std::abs(std::sin(visitor.movementTime * 8.5f)) : 0.0f;
         const float yaw = std::atan2(visitor.direction.x, visitor.direction.z);
         const glm::mat4 model = glm::translate(glm::mat4(1.0f), visitor.position +

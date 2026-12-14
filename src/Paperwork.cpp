@@ -85,8 +85,8 @@ void assignDailyPaperwork(GameState& state, const std::vector<std::string>& pngF
     restartDailyPaperwork(state);
 }
 
-std::size_t appendPhonePaperwork(GameState& state, std::size_t count) {
-    if (state.dailyPaperworkCount == 0) return 0;
+void appendPaperwork(GameState& state, std::size_t count) {
+    if (state.dailyPaperworkCount == 0 || count == 0) return;
     state.paperSheets.reserve(state.paperSheets.size() + count);
     for (std::size_t i = 0; i < count; ++i) {
         const std::size_t templateIndex = state.paperSheets.size() % state.dailyPaperworkCount;
@@ -95,10 +95,9 @@ std::size_t appendPhonePaperwork(GameState& state, std::size_t count) {
     }
     state.paperworkActive = true;
     state.selectedPaperTexture = state.paperSheets[state.activePaperIndex].textureIndex;
-    return count;
 }
 
-std::size_t pendingPhonePaperwork(const GameState& state) {
+std::size_t pendingExtraPaperwork(const GameState& state) {
     const std::size_t finished = std::max(state.dailyPaperworkCount,
                                          static_cast<std::size_t>(state.paperworkStampedCount));
     return state.paperSheets.size() > finished ? state.paperSheets.size() - finished : 0;
@@ -109,7 +108,7 @@ void restartDailyPaperwork(GameState& state) {
     state.activePaperIndex = 0;
     state.paperSliding = false;
     state.paperSlideProgress = 0.0f;
-    state.paperworkPenaltyFeedback = 0.0f;
+    state.paperworkMistakeFeedback = 0.0f;
     state.paperworkStampedCount = 0;
     state.paperworkCorrectCount = 0;
     state.paperworkAccuracy = 0.0f;
@@ -189,15 +188,15 @@ void clickPaperworkSlot(GameState& state, int slot) {
     if (slot != 12) return;
 
     const bool completed = (sheet.checkedMask & sheet.requiredMask) == sheet.requiredMask;
-    if (!completed && state.activePaperIndex >= state.dailyPaperworkCount) {
-        state.paperworkPenaltyFeedback = kPaperworkPenaltyFeedbackSeconds;
-        return;
-    }
     sheet.stamped = true;
     sheet.completedOnStamp = completed;
     ++state.paperworkStampedCount;
-    if (sheet.completedOnStamp) ++state.paperworkCorrectCount;
-    else state.paperworkPenaltyFeedback = kPaperworkPenaltyFeedbackSeconds;
+    if (completed) {
+        ++state.paperworkCorrectCount;
+    } else {
+        appendPaperwork(state, kPaperworkSheetsPerMistake);
+        state.paperworkMistakeFeedback = kPaperworkMistakeFeedbackSeconds;
+    }
     state.paperworkAccuracy = static_cast<float>(state.paperworkCorrectCount) /
                               static_cast<float>(state.paperworkStampedCount);
     state.paperSliding = true;
@@ -206,7 +205,7 @@ void clickPaperworkSlot(GameState& state, int slot) {
 
 void updatePaperwork(GameState& state, float deltaTime) {
     if (deltaTime <= 0.0f || state.isPaused || state.gameOver || state.shiftCompleted) return;
-    state.paperworkPenaltyFeedback = std::max(0.0f, state.paperworkPenaltyFeedback - deltaTime);
+    state.paperworkMistakeFeedback = std::max(0.0f, state.paperworkMistakeFeedback - deltaTime);
     if (!state.paperSliding) return;
     state.paperSlideProgress = std::min(1.0f, state.paperSlideProgress +
                                             deltaTime / kPaperworkSlideSeconds);

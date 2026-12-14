@@ -5,7 +5,6 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <iostream>
 #include <random>
@@ -45,9 +44,24 @@ void onCustomerServed(GameState& state) {
     if (state.gameOver) return;
     if (state.customers.beerTapOff) {
         applyHappinessDelta(state, -1.0f, false, "Served customer with beer tap off!");
-    } else if (state.customers.trenchcoatKidsActive) {
+    } else if (state.customers.trenchcoatKidsAtCashier) {
         applyHappinessDelta(state, -15.0f, false, "Trench-coat kids were served alcohol!");
     }
+}
+
+static constexpr float kMinimumComfortTemperature = 70.0f;
+static constexpr float kMaximumComfortTemperature = 80.0f;
+
+static bool roomTemperatureIsUncomfortable(float temperature) {
+    return temperature < kMinimumComfortTemperature || temperature >= kMaximumComfortTemperature;
+}
+
+static bool sodaHogIsDraining(const GameState& state) {
+    return state.customers.sodaHogActive && !state.sprinklersRunning() && !state.customers.sodaMachineOff;
+}
+
+static bool smellyCustomerNeedsSprinklers(const CustomerState& customers) {
+    return customers.smellyCustomerActive && !customers.smellyCustomerWashed;
 }
 
 void updateCustomerStates(GameState& state, float deltaTime) {
@@ -57,26 +71,23 @@ void updateCustomerStates(GameState& state, float deltaTime) {
     if (c.breakerOff)
         applyHappinessDrain(state, deltaTime, 5.0f, "The electrical breaker was left off!");
 
-    float tempDiff = std::abs(c.roomTemp - c.comfortTemp);
-    if (tempDiff > 0.5f) {
-        float acDrain = std::min(4.0f, tempDiff * 0.35f);
+    if (roomTemperatureIsUncomfortable(c.roomTemp)) {
+        const float degreesOutside = c.roomTemp < kMinimumComfortTemperature
+            ? kMinimumComfortTemperature - c.roomTemp
+            : c.roomTemp - kMaximumComfortTemperature;
+        const float acDrain = std::min(4.0f, 0.2f + degreesOutside * 0.26f);
         applyHappinessDrain(state, deltaTime, acDrain, "Room temperature ruined satisfaction!");
     }
 
-    if (c.sodaHogActive) {
-        if (!state.sprinklersRunning() && !c.sodaMachineOff) {
-            applyHappinessDrain(state, deltaTime, 1.5f, "Soda Hog drained too much soda!");
-        }
-    }
+    const bool sodaDraining = sodaHogIsDraining(state);
+    if (sodaDraining)
+        applyHappinessDrain(state, deltaTime, 1.5f, "Soda Hog drained too much soda!");
 
-    if (c.smellyCustomerActive) {
-        if (!c.smellyCustomerWashed && state.sprinklersRunning()) {
+    if (smellyCustomerNeedsSprinklers(c)) {
+        if (state.sprinklersRunning())
             c.smellyCustomerWashed = true;
-            std::cout << "[CUSTOMER] Sprinklers washed the smelly customer!\n";
-        }
-        if (!c.smellyCustomerWashed) {
-            applyHappinessDrain(state, deltaTime, 5.0f, "Smelly customer in line tanked happiness!");
-        }
+        else
+            applyHappinessDrain(state, deltaTime, 2.0f, "Smelly customer in line tanked happiness!");
     }
 
     if (c.kidWithForkActive) {
@@ -84,7 +95,6 @@ void updateCustomerStates(GameState& state, float deltaTime) {
         if (c.breakerOff) {
             c.kidWithForkActive = false;
             c.kidWithForkTimer = 0.0f;
-            std::cout << "[SAFE] Breaker turned off in time—kid with fork stopped!\n";
         }
         else if (c.kidWithForkTimer >= 8.0f) {
             c.kidWithForkActive = false;
@@ -94,41 +104,50 @@ void updateCustomerStates(GameState& state, float deltaTime) {
 
     if (c.oldManTeethTriggered) {
         c.oldManTeethTriggered = false;
+        std::cout << "[STRESS] Event: Old man threw his teeth." << std::endl;
         applyHappinessDelta(state, -5.0f, false, "Old man threw his teeth (-5%)!");
     }
 
-    const bool sodaDraining = c.sodaHogActive && !state.sprinklersRunning() && !c.sodaMachineOff;
-    const bool odorActive = c.smellyCustomerActive && !c.smellyCustomerWashed;
-    const bool badConditions = state.alarmActive || state.sprinklersRunning() || c.breakerOff ||
-                               c.beerTapOff || tempDiff > 0.5f || sodaDraining || odorActive ||
-                               c.kidWithForkActive || c.trenchcoatKidsActive ||
-                               state.phoneTimeLeft > 0.0f || state.paperworkPenaltyFeedback > 0.0f;
-    if (state.gameOver || badConditions) {
+    if (state.gameOver || getStressLevel(state) > 0) {
         state.calmTime = 0.0f;
     } else {
         state.calmTime += deltaTime;
         if (state.calmTime >= 3.0f)
-            applyHappinessDelta(state, 0.8f * deltaTime, false);
+            applyHappinessDelta(state, 1.6f * deltaTime, false);
     }
 }
 
 int getStressLevel(const GameState& state) {
     const CustomerState& customers = state.customers;
-    const std::size_t extraPages = pendingPhonePaperwork(state);
-    const bool sodaDraining = customers.sodaHogActive && !state.sprinklersRunning() && !customers.sodaMachineOff;
-    const bool odorActive = customers.smellyCustomerActive && !customers.smellyCustomerWashed;
     int stress = 0;
     if (state.alarmActive) stress += state.alarmDuration >= 10.0f ? 3 : 2;
     if (customers.kidWithForkActive) stress += customers.kidWithForkTimer >= 5.0f ? 4 : 3;
-    if (state.phoneTimeLeft > 0.0f) stress += state.phoneTimeLeft <= 5.0f ? 2 : 1;
-    if (extraPages > 0) stress += extraPages >= 6 || state.shiftTimer <= 30.0f ? 2 : 1;
     if (customers.breakerOff) stress += 2;
-    if (odorActive) stress += 2;
-    if (sodaDraining) ++stress;
-    if (customers.beerTapOff || customers.trenchcoatKidsActive) ++stress;
-    if (std::abs(customers.roomTemp - customers.comfortTemp) > 0.5f) ++stress;
-    if (state.paperworkPenaltyFeedback > 0.0f) ++stress;
+    if (smellyCustomerNeedsSprinklers(customers)) stress += 2;
+    if (sodaHogIsDraining(state)) ++stress;
+    if (customers.beerTapOff || customers.trenchcoatKidsAtCashier) ++stress;
+    if (roomTemperatureIsUncomfortable(customers.roomTemp)) ++stress;
     return std::min(4, stress);
+}
+
+static void logStressorChange(bool& previous, bool active, const char* name) {
+    if (previous == active) return;
+    previous = active;
+    std::cout << "[STRESS] " << (active ? "Active: " : "Cleared: ") << name << std::endl;
+}
+
+void logStressorChanges(GameState& state) {
+    StressorLogState& logged = state.loggedStressors;
+    const CustomerState& customers = state.customers;
+    logStressorChange(logged.fireAlarm, state.alarmActive, "Fire alarm");
+    logStressorChange(logged.breakerOff, customers.breakerOff, "Electrical breaker off");
+    logStressorChange(logged.sodaHog, sodaHogIsDraining(state), "Soda Hog draining soda");
+    logStressorChange(logged.smellyCustomer, smellyCustomerNeedsSprinklers(customers), "Smelly customer");
+    logStressorChange(logged.kidWithFork, customers.kidWithForkActive, "Kid with a fork at the outlet");
+    logStressorChange(logged.trenchcoatKids, customers.trenchcoatKidsAtCashier, "Trench-coat kids at the cashier");
+    logStressorChange(logged.alcoholDispenserOff, customers.beerTapOff, "Alcohol dispenser off");
+    logStressorChange(logged.roomTooCold, customers.roomTemp < kMinimumComfortTemperature, "Room too cold");
+    logStressorChange(logged.roomTooHot, customers.roomTemp >= kMaximumComfortTemperature, "Room too hot");
 }
 
 bool answerOfficePhone(GameState& state) {
@@ -139,18 +158,22 @@ bool answerOfficePhone(GameState& state) {
 
 namespace {
 
+constexpr float kRoomTemperatureChangePerSecond = 0.5f;
 constexpr float kPhoneAnswerSeconds = 15.0f;
 constexpr float kPhoneCallCutoffSeconds = 30.0f;
 
 void updateOfficePhone(GameState& state, float deltaTime) {
     static std::mt19937 random(std::random_device{}());
-    state.missedCallNoticeTime = std::max(0.0f, state.missedCallNoticeTime - deltaTime);
     if (state.phoneTimeLeft > 0.0f) {
         state.phoneTimeLeft = std::max(0.0f, state.phoneTimeLeft - deltaTime);
         if (state.phoneTimeLeft == 0.0f) {
             std::uniform_int_distribution<std::size_t> pages(4, 10);
-            state.missedCallPageCount = appendPhonePaperwork(state, pages(random));
-            state.missedCallNoticeTime = 5.0f;
+            const std::size_t addedPages = pages(random);
+            appendPaperwork(state, addedPages);
+            if (state.dailyPaperworkCount > 0)
+                std::cout << "[PHONE] Missed call. Added " << addedPages << " sheets." << std::endl;
+            else
+                std::cout << "[PHONE] Missed call." << std::endl;
         }
         return;
     }
@@ -177,14 +200,19 @@ void applyHappinessPenalty(GameState& state, float deltaTime, float drainRate) {
 
 }
 
-void toggleAlarm(GameState& state) {
-    if (state.gameOver || state.shiftCompleted) return;
+static void toggleAlarmState(GameState& state) {
     state.alarmActive = !state.alarmActive;
     state.alarmDuration = 0.0f;
     state.alarmTimer = 0.0f;
-    std::cout << (state.alarmActive
-        ? "[ALARM] Fire alarm triggered! Press E or click the fire alarm to turn it off.\n"
-        : "[ALARM] Fire alarm turned off.\n");
+}
+
+bool toggleAlarm(GameState& state) {
+    if (state.gameOver || state.shiftCompleted || state.isPaused || state.alarmSwitchCooldown > 0.0f)
+        return false;
+
+    toggleAlarmState(state);
+    state.alarmSwitchCooldown = 2.0f;
+    return true;
 }
 
 void openClipboard(GameState& state, CameraState& camera, std::size_t paperTextureCount) {
@@ -220,31 +248,39 @@ void updateGame(GameState& state, GLFWwindow* window, float deltaTime, double cu
 
     state.shiftTimer = std::max(0.0f, state.shiftTimer - deltaTime);
     if (state.shiftTimer == 0.0f) {
-        state.missedPaperworkDeadline = pendingPhonePaperwork(state) > 0;
+        state.missedPaperworkDeadline = pendingExtraPaperwork(state) > 0;
         state.gameOver = state.missedPaperworkDeadline;
         state.shiftCompleted = !state.gameOver;
         if (state.shiftCompleted)
             std::cout << "[VICTORY] Shift completed successfully!\n";
         else
-            std::cout << "[GAME OVER] Required phone paperwork was unfinished.\n";
+            std::cout << "[GAME OVER] Required paperwork was unfinished.\n";
         return;
     }
 
+    state.alarmSwitchCooldown = std::max(0.0f, state.alarmSwitchCooldown - deltaTime);
     if (!state.alarmActive) {
         state.alarmTimer += deltaTime;
         if (state.alarmTimer > 15.0f) {
             if (static_cast<int>(currentTime) % 2 == 0) {
-                toggleAlarm(state);
+                toggleAlarmState(state);
             } else {
                 state.alarmTimer = 0.0f;
             }
         }
     } else {
+        const float graceTimeLeft = std::max(0.0f, 1.0f - state.alarmDuration);
         state.alarmDuration += deltaTime;
-        if (state.alarmDuration > 10.0f)
-            applyHappinessPenalty(state, deltaTime, 2.5f);
+        if (deltaTime > graceTimeLeft)
+            applyHappinessPenalty(state, deltaTime - graceTimeLeft, 2.5f);
     }
 
+
+    const float temperatureChange = kRoomTemperatureChangePerSecond * deltaTime;
+    if (state.climateDisplay == ClimateDisplay::Heating)
+        state.customers.roomTemp = std::min(90.0f, state.customers.roomTemp + temperatureChange);
+    else if (state.climateDisplay == ClimateDisplay::Cooling)
+        state.customers.roomTemp = std::max(55.0f, state.customers.roomTemp - temperatureChange);
 
     updateOfficePhone(state, deltaTime);
     updateCustomerStates(state, deltaTime);
@@ -277,6 +313,9 @@ void resetGame(GameState& state, int day) {
     const auto assignedSheets = state.paperSheets;
     const std::size_t dailyPaperworkCount = state.dailyPaperworkCount;
     state = GameState{};
+    static std::mt19937 random(std::random_device{}());
+    std::uniform_int_distribution<int> startingTemperature(72, 78);
+    state.customers.roomTemp = static_cast<float>(startingTemperature(random));
     state.currentDay = std::max(1, day);
     const int doublings = std::min(state.currentDay - 1, 61);
     for (int i = 0; i < doublings; ++i) {

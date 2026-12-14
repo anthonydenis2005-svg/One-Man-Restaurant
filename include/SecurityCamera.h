@@ -15,6 +15,7 @@ public:
     void destroy();
 
     bool available() const;
+    bool showsSodaArea() const;
     void nextView();
     void beginCapture() const;
     void endCapture() const;

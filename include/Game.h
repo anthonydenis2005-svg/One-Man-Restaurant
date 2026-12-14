@@ -10,9 +10,10 @@ void updateGame(GameState& gameState, GLFWwindow* window, float deltaTime, doubl
 void updateWindowTitle(GLFWwindow* window, const GameState& gameState);
 void openClipboard(GameState& gameState, CameraState& camera, std::size_t paperTextureCount);
 void closeClipboard(GameState& gameState);
-void toggleAlarm(GameState& state);
+bool toggleAlarm(GameState& state);
 bool answerOfficePhone(GameState& state);
 int getStressLevel(const GameState& state);
+void logStressorChanges(GameState& state);
 void resetGame(GameState& state, int day = 1);
 
 void finalizeHappinessCheck(GameState& state, const char* reason = nullptr);

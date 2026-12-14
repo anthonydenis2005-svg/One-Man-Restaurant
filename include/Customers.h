@@ -8,7 +8,7 @@
 enum class CustomerKind { Generic, SodaHog, TrenchcoatKids, Smelly, ForkKid, OldMan, Count };
 
 struct RestaurantVisitor {
-    enum class Phase { Entering, Waiting, ApproachingOutlet, AtOutlet, Leaving };
+    enum class Phase { Entering, Waiting, ApproachingOutlet, AtOutlet, ApproachingSodaMachine, AtSodaMachine, Leaving };
     CustomerKind kind = CustomerKind::Generic;
     glm::vec3 position{0.0f};
     glm::vec3 spawnPosition{0.0f};
@@ -39,3 +39,4 @@ struct RestaurantCustomers {
 
 void updateRestaurantCustomers(RestaurantCustomers& customers, GameState& game, float deltaTime);
 void resetRestaurantCustomers(RestaurantCustomers& customers);
+bool evacuateRestaurant(RestaurantCustomers& customers, GameState& game);

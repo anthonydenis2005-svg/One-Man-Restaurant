@@ -72,5 +72,6 @@ void renderRestaurantCharacters(
     const GameState& game,
     const std::vector<Part>& employeeParts,
     const RestaurantCustomers& customers,
-    const glm::mat4& cameraViewProjection
+    const glm::mat4& cameraViewProjection,
+    bool showSodaHog
 );

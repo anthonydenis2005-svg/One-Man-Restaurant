@@ -25,7 +25,7 @@ struct PaperSheet {
 struct CustomerState {
     bool sodaHogActive = false;
 
-    bool trenchcoatKidsActive = false;
+    bool trenchcoatKidsAtCashier = false;
 
     bool smellyCustomerActive = false;
     bool smellyCustomerWashed = false;
@@ -35,12 +35,22 @@ struct CustomerState {
 
     bool oldManTeethTriggered = false;
 
-    bool manualSprinklersOn = false;
     bool breakerOff = false;
     bool sodaMachineOff = false;
     bool beerTapOff = false;
     float roomTemp = 72.0f;
-    float comfortTemp = 72.0f;
+};
+
+struct StressorLogState {
+    bool fireAlarm = false;
+    bool breakerOff = false;
+    bool sodaHog = false;
+    bool smellyCustomer = false;
+    bool kidWithFork = false;
+    bool trenchcoatKids = false;
+    bool alcoholDispenserOff = false;
+    bool roomTooCold = false;
+    bool roomTooHot = false;
 };
 
 struct GameState {
@@ -62,10 +72,12 @@ struct GameState {
     bool alarmActive = false;
     float alarmTimer = 0.0f;
     float alarmDuration = 0.0f;
+    float alarmSwitchCooldown = 0.0f;
     bool gameOver = false;
     float timeSinceLastPaperworkWarning = 0.0f;
 
     CustomerState customers;
+    StressorLogState loggedStressors;
 
     ClipboardViewState clipboardViewState = ClipboardViewState::OnDesk;
     float clipboardProgress = 0.0f;
@@ -77,21 +89,19 @@ struct GameState {
     std::size_t activePaperIndex = 0;
     bool paperSliding = false;
     float paperSlideProgress = 0.0f;
-    float paperworkPenaltyFeedback = 0.0f;
+    float paperworkMistakeFeedback = 0.0f;
     int paperworkStampedCount = 0;
     int paperworkCorrectCount = 0;
     float paperworkAccuracy = 0.0f;
 
     bool breakerPanelOpen = false;
     float breakerDoorAngle = 0.0f;
-    ClimateDisplay climateDisplay = ClimateDisplay::Idle;
+    ClimateDisplay climateDisplay = ClimateDisplay::Heating;
     float phoneCallDelay = -1.0f;
     float phoneTimeLeft = 0.0f;
-    std::size_t missedCallPageCount = 0;
-    float missedCallNoticeTime = 0.0f;
 
     bool sprinklersRunning() const {
-        return alarmActive || customers.manualSprinklersOn;
+        return alarmActive;
     }
 
 };

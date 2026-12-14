@@ -39,8 +39,10 @@ std::string interactionGroup(const std::string& name) {
             return "Clipboard";
         if (name == "CameraScreen")
             return "CameraScreen";
+        if (name == "RightFireAlarm" || name == "Alarm_Housing" || name == "Alarm_Light")
+            return "RightFireAlarm";
         static const std::vector<std::string> rightControls{
-            "RightFireAlarm", "ACUp", "ACDown", "BreakerSwitch",
+            "ACUp", "ACDown", "BreakerSwitch",
             "EmergencyButton", "PhoneHandset", "BreakerPanelDoor",
             "SodaMachineSwitch", "AlcoholDispenserSwitch"
         };

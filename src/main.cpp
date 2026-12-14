@@ -153,6 +153,7 @@ int main() {
 #endif
 
     GameState gameState;
+    resetGame(gameState);
     assignDailyPaperwork(gameState, renderer.paperTextureNames);
     RestaurantCustomers restaurantCustomers;
     AudioState audio;
@@ -207,24 +208,20 @@ int main() {
                         securityCamera.nextView();
                         playSound(audio, SoundId::ScreenClick);
                     } else if (closestObject == "RightFireAlarm") {
-                        toggleAlarm(gameState);
-                        playSound(audio, SoundId::OfficeButton);
+                        if (toggleAlarm(gameState))
+                            playSound(audio, SoundId::OfficeButton);
                     } else if (closestObject == "ACUp") {
-                        gameState.customers.roomTemp = std::min(90.0f, gameState.customers.roomTemp + 2.0f);
                         gameState.climateDisplay = ClimateDisplay::Heating;
                         playSound(audio, SoundId::OfficeButton);
                     } else if (closestObject == "ACDown") {
-                        gameState.customers.roomTemp = std::max(55.0f, gameState.customers.roomTemp - 2.0f);
                         gameState.climateDisplay = ClimateDisplay::Cooling;
                         playSound(audio, SoundId::OfficeButton);
                     } else if (closestObject == "BreakerSwitch") {
                         gameState.customers.breakerOff = !gameState.customers.breakerOff;
                         playSound(audio, SoundId::OfficeButton);
                     } else if (closestObject == "EmergencyButton") {
-                        gameState.customers.manualSprinklersOn = !gameState.customers.manualSprinklersOn;
-                        if (gameState.customers.manualSprinklersOn)
-                            applyHappinessDelta(gameState, -20.0f, false, "Emergency evacuation!");
-                        playSound(audio, SoundId::OfficeButton);
+                        if (evacuateRestaurant(restaurantCustomers, gameState))
+                            playSound(audio, SoundId::OfficeButton);
                     } else if (closestObject == "PhoneHandset") {
                         if (answerOfficePhone(gameState))
                             playSound(audio, SoundId::OfficeButton);
@@ -282,6 +279,7 @@ int main() {
         updateGame(gameState, window, deltaTime, currentTime);
         updatePaperwork(gameState, deltaTime);
         updateRestaurantCustomers(restaurantCustomers, gameState, deltaTime);
+        logStressorChanges(gameState);
         if (restaurantCustomers.pendingArrivalSounds > 0) {
             playSound(audio, SoundId::CustomerArrive);
             restaurantCustomers.pendingArrivalSounds = 0;
@@ -308,7 +306,8 @@ int main() {
                                   securityCamera.viewProjection(),
                                   securityCamera.width(), securityCamera.height());
             renderRestaurantCharacters(renderer, customerModels, gameState, employeeParts,
-                                       restaurantCustomers, securityCamera.viewProjection());
+                                       restaurantCustomers, securityCamera.viewProjection(),
+                                       securityCamera.showsSodaArea());
             if (gameState.sprinklersRunning())
                 renderRestaurantSprinklers(renderer, securityCamera.viewProjection(), restaurantCustomers.employeeAnimationTime);
             securityCamera.endCapture();
