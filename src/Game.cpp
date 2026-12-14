@@ -8,8 +8,8 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <random>
 
-// Clamps happiness and triggers game over if it drops to 0 or below.
 void finalizeHappinessCheck(GameState& state, const char* reason) {
     if (state.customerHappiness <= 0.0f) {
         state.gameOver = true;
@@ -19,14 +19,13 @@ void finalizeHappinessCheck(GameState& state, const char* reason) {
     }
 }
 
-// Continuous happiness drain over time (rate = happiness lost per second).
 void applyHappinessDrain(GameState& state, float deltaTime, float drainPerSecond, const char* reason) {
     if (state.gameOver || drainPerSecond <= 0.0f) return;
+    state.calmTime = 0.0f;
     state.customerHappiness -= drainPerSecond * deltaTime;
     finalizeHappinessCheck(state, reason);
 }
 
-// Flat happiness change (negative delta = penalty) or immediate game over.
 void applyHappinessDelta(GameState& state, float delta, bool instantGameOver, const char* reason) {
     if (state.gameOver) return;
     if (instantGameOver) {
@@ -37,65 +36,49 @@ void applyHappinessDelta(GameState& state, float delta, bool instantGameOver, co
         }
         return;
     }
+    if (delta < 0.0f) state.calmTime = 0.0f;
     state.customerHappiness = std::min(100.0f, state.customerHappiness + delta);
     finalizeHappinessCheck(state, reason);
 }
 
-// Applies -1% per customer served if the beer tap is off.
 void onCustomerServed(GameState& state) {
     if (state.gameOver) return;
     if (state.customers.beerTapOff) {
         applyHappinessDelta(state, -1.0f, false, "Served customer with beer tap off!");
+    } else if (state.customers.trenchcoatKidsActive) {
+        applyHappinessDelta(state, -15.0f, false, "Trench-coat kids were served alcohol!");
     }
 }
 
-// Evaluates active customer states, sprinklers, AC, breaker, and Day 4+ rush hour.
 void updateCustomerStates(GameState& state, float deltaTime) {
     if (state.gameOver) return;
 
     CustomerState& c = state.customers;
-    c.rushHourActive = (state.currentDay >= 4);
+    if (c.breakerOff)
+        applyHappinessDrain(state, deltaTime, 5.0f, "The electrical breaker was left off!");
 
-
-    // Fire alarm activates sprinklers if not already on.
-    if (state.alarmActive) {
-        c.sprinklersActive = true;
-    }
-
-    // Air conditioning penalty scales weakly-to-moderately with distance from comfortTemp.
     float tempDiff = std::abs(c.roomTemp - c.comfortTemp);
     if (tempDiff > 0.5f) {
         float acDrain = std::min(4.0f, tempDiff * 0.35f);
         applyHappinessDrain(state, deltaTime, acDrain, "Room temperature ruined satisfaction!");
     }
 
-    // Soda Hog: drains soda over time unless sprinklers are active.
     if (c.sodaHogActive) {
-        c.sodaHogTimer += deltaTime;
-        if (!c.sprinklersActive) {
-            float sodaDrain = c.rushHourActive ? 2.5f : 1.5f;
-            applyHappinessDrain(state, deltaTime, sodaDrain, "Soda Hog drained too much soda!");
+        if (!state.sprinklersRunning() && !c.sodaMachineOff) {
+            applyHappinessDrain(state, deltaTime, 1.5f, "Soda Hog drained too much soda!");
         }
     }
 
-    // Smelly customer in line: -5%/sec until they leave, 0% if washed by sprinklers.
     if (c.smellyCustomerActive) {
-        c.smellyCustomerTimer += deltaTime;
-        if (!c.smellyCustomerWashed && c.sprinklersActive) {
+        if (!c.smellyCustomerWashed && state.sprinklersRunning()) {
             c.smellyCustomerWashed = true;
             std::cout << "[CUSTOMER] Sprinklers washed the smelly customer!\n";
         }
         if (!c.smellyCustomerWashed) {
             applyHappinessDrain(state, deltaTime, 5.0f, "Smelly customer in line tanked happiness!");
         }
-        if (c.smellyCustomerTimer >= 12.0f) {
-            c.smellyCustomerActive = false;
-            c.smellyCustomerWashed = false;
-            c.smellyCustomerTimer = 0.0f;
-        }
     }
 
-    // Kid with fork in outlet: counts down; if he dies before breaker is turned off, -100% / game over.
     if (c.kidWithForkActive) {
         c.kidWithForkTimer += deltaTime;
         if (c.breakerOff) {
@@ -109,14 +92,79 @@ void updateCustomerStates(GameState& state, float deltaTime) {
         }
     }
 
-    // Old man throwing teeth: instant -5% hit when triggered.
     if (c.oldManTeethTriggered) {
         c.oldManTeethTriggered = false;
         applyHappinessDelta(state, -5.0f, false, "Old man threw his teeth (-5%)!");
     }
+
+    const bool sodaDraining = c.sodaHogActive && !state.sprinklersRunning() && !c.sodaMachineOff;
+    const bool odorActive = c.smellyCustomerActive && !c.smellyCustomerWashed;
+    const bool badConditions = state.alarmActive || state.sprinklersRunning() || c.breakerOff ||
+                               c.beerTapOff || tempDiff > 0.5f || sodaDraining || odorActive ||
+                               c.kidWithForkActive || c.trenchcoatKidsActive ||
+                               state.phoneTimeLeft > 0.0f || state.paperworkPenaltyFeedback > 0.0f;
+    if (state.gameOver || badConditions) {
+        state.calmTime = 0.0f;
+    } else {
+        state.calmTime += deltaTime;
+        if (state.calmTime >= 3.0f)
+            applyHappinessDelta(state, 0.8f * deltaTime, false);
+    }
+}
+
+int getStressLevel(const GameState& state) {
+    const CustomerState& customers = state.customers;
+    const std::size_t extraPages = pendingPhonePaperwork(state);
+    const bool sodaDraining = customers.sodaHogActive && !state.sprinklersRunning() && !customers.sodaMachineOff;
+    const bool odorActive = customers.smellyCustomerActive && !customers.smellyCustomerWashed;
+    int stress = 0;
+    if (state.alarmActive) stress += state.alarmDuration >= 10.0f ? 3 : 2;
+    if (customers.kidWithForkActive) stress += customers.kidWithForkTimer >= 5.0f ? 4 : 3;
+    if (state.phoneTimeLeft > 0.0f) stress += state.phoneTimeLeft <= 5.0f ? 2 : 1;
+    if (extraPages > 0) stress += extraPages >= 6 || state.shiftTimer <= 30.0f ? 2 : 1;
+    if (customers.breakerOff) stress += 2;
+    if (odorActive) stress += 2;
+    if (sodaDraining) ++stress;
+    if (customers.beerTapOff || customers.trenchcoatKidsActive) ++stress;
+    if (std::abs(customers.roomTemp - customers.comfortTemp) > 0.5f) ++stress;
+    if (state.paperworkPenaltyFeedback > 0.0f) ++stress;
+    return std::min(4, stress);
+}
+
+bool answerOfficePhone(GameState& state) {
+    if (state.phoneTimeLeft <= 0.0f || state.isPaused || state.gameOver || state.shiftCompleted) return false;
+    state.phoneTimeLeft = 0.0f;
+    return true;
 }
 
 namespace {
+
+constexpr float kPhoneAnswerSeconds = 15.0f;
+constexpr float kPhoneCallCutoffSeconds = 30.0f;
+
+void updateOfficePhone(GameState& state, float deltaTime) {
+    static std::mt19937 random(std::random_device{}());
+    state.missedCallNoticeTime = std::max(0.0f, state.missedCallNoticeTime - deltaTime);
+    if (state.phoneTimeLeft > 0.0f) {
+        state.phoneTimeLeft = std::max(0.0f, state.phoneTimeLeft - deltaTime);
+        if (state.phoneTimeLeft == 0.0f) {
+            std::uniform_int_distribution<std::size_t> pages(4, 10);
+            state.missedCallPageCount = appendPhonePaperwork(state, pages(random));
+            state.missedCallNoticeTime = 5.0f;
+        }
+        return;
+    }
+    if (state.shiftTimer <= kPhoneCallCutoffSeconds) return;
+    if (state.phoneCallDelay < 0.0f) {
+        std::uniform_real_distribution<float> delay(20.0f, 42.0f);
+        state.phoneCallDelay = delay(random);
+    }
+    state.phoneCallDelay -= deltaTime;
+    if (state.phoneCallDelay <= 0.0f) {
+        state.phoneTimeLeft = kPhoneAnswerSeconds;
+        state.phoneCallDelay = -1.0f;
+    }
+}
 
 void applyHappinessPenalty(GameState& state, float deltaTime, float drainRate) {
     if (state.gameOver || state.shiftCompleted) return;
@@ -129,10 +177,6 @@ void applyHappinessPenalty(GameState& state, float deltaTime, float drainRate) {
 
 }
 
-// Function to toggle the fire alarm state and reset its duration, printing a message to the console. (YAY)
-//Flips the state.alarmActive (switching it on or off)
-// and resets the state.alarmDuration to 0.0f.
-// It also prints a message to the console indicating whether the fire alarm has been triggered or turned off.
 void toggleAlarm(GameState& state) {
     if (state.gameOver || state.shiftCompleted) return;
     state.alarmActive = !state.alarmActive;
@@ -143,10 +187,8 @@ void toggleAlarm(GameState& state) {
         : "[ALARM] Fire alarm turned off.\n");
 }
 
-// Start raising the clipboard when the player clicks its bounding box.
 void openClipboard(GameState& state, CameraState& camera, std::size_t paperTextureCount) {
     if (state.clipboardViewState != ClipboardViewState::OnDesk) return;
-    // Lock camera movement so the clipboard stays in the same view while it is open.
     resetCameraDirection(camera);
     camera.locked = true;
     state.clipboardViewState = ClipboardViewState::Raising;
@@ -156,7 +198,6 @@ void openClipboard(GameState& state, CameraState& camera, std::size_t paperTextu
     (void)paperTextureCount;
 }
 
-// This starts the reverse animation instead of moving the clipboard instantly.
 void closeClipboard(GameState& state) {
     if (state.clipboardViewState == ClipboardViewState::Raising ||
         state.clipboardViewState == ClipboardViewState::Raised) {
@@ -164,9 +205,7 @@ void closeClipboard(GameState& state) {
     }
 }
 
-// Update the clipboard animation and the restaurant events every frame.
 void updateGame(GameState& state, GLFWwindow* window, float deltaTime, double currentTime) {
-    // Raising takes 0.28 seconds and lowering takes 0.24 seconds.
     if (state.clipboardViewState == ClipboardViewState::Raising) {
         state.clipboardProgress = std::min(1.0f, state.clipboardProgress + deltaTime / 0.28f);
         if (state.clipboardProgress >= 1.0f)
@@ -179,18 +218,18 @@ void updateGame(GameState& state, GLFWwindow* window, float deltaTime, double cu
 
     if (state.gameOver || state.shiftCompleted || state.isPaused) return;
 
-    if (state.shiftTimer > 0.0f) {
-        state.shiftTimer -= deltaTime;
-        if (state.shiftTimer <= 0.0f) {
-            state.shiftTimer = 0.0f;
-            state.shiftCompleted = true;
+    state.shiftTimer = std::max(0.0f, state.shiftTimer - deltaTime);
+    if (state.shiftTimer == 0.0f) {
+        state.missedPaperworkDeadline = pendingPhonePaperwork(state) > 0;
+        state.gameOver = state.missedPaperworkDeadline;
+        state.shiftCompleted = !state.gameOver;
+        if (state.shiftCompleted)
             std::cout << "[VICTORY] Shift completed successfully!\n";
-            return;
-        }
+        else
+            std::cout << "[GAME OVER] Required phone paperwork was unfinished.\n";
+        return;
     }
 
-    // --- FEATURE #1:Random alamr trigger and key resolution using "E"
-    // Check for a possible new alarm after 15 seconds without one being active. added function utilization for toggling the alarm state and resetting its duration
     if (!state.alarmActive) {
         state.alarmTimer += deltaTime;
         if (state.alarmTimer > 15.0f) {
@@ -207,24 +246,21 @@ void updateGame(GameState& state, GLFWwindow* window, float deltaTime, double cu
     }
 
 
-    // Run customer & restaurant conditions while the shift is active
+    updateOfficePhone(state, deltaTime);
     updateCustomerStates(state, deltaTime);
 
-    // Toggle alarm off using 'E' key calling the modular function
     static bool priorE = false;
     const bool keyE = glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS;
     if (keyE && !priorE && state.alarmActive) toggleAlarm(state);
     priorE = keyE;
 }
 
-// The window title shows the shift time, happiness, pending tasks, and alarm warning.
 void updateWindowTitle(GLFWwindow* window, const GameState& state) {
-    // --- FEATURE #1: the window title with timer and happiness
     char title[256];
     if (state.isPaused) {
         std::snprintf(title, sizeof(title), "One Man Restaurant | PAUSED - Press P to Resume");
     } else if (state.shiftCompleted) {
-        std::snprintf(title, sizeof(title), "One Man Restaurant | SHIFT COMPLETE! Press R to Restart");
+        std::snprintf(title, sizeof(title), "One Man Restaurant | SHIFT COMPLETE! Press Enter for Next Shift");
     } else if (state.gameOver) {
         std::snprintf(title, sizeof(title), "One Man Restaurant | GAME OVER! Press R to Restart");
     } else {
@@ -237,10 +273,17 @@ void updateWindowTitle(GLFWwindow* window, const GameState& state) {
     glfwSetWindowTitle(window, title);
 }
 
-void resetGame(GameState& state) {
+void resetGame(GameState& state, int day) {
     const auto assignedSheets = state.paperSheets;
+    const std::size_t dailyPaperworkCount = state.dailyPaperworkCount;
     state = GameState{};
+    state.currentDay = std::max(1, day);
+    const int doublings = std::min(state.currentDay - 1, 61);
+    for (int i = 0; i < doublings; ++i) {
+        state.specialCustomerTarget *= 2;
+    }
     state.paperSheets = assignedSheets;
+    state.dailyPaperworkCount = dailyPaperworkCount;
     restartDailyPaperwork(state);
     std::cout << "[GAME] Game state fully reset, all tasks cleared.\n";
 }

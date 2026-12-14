@@ -8,17 +8,18 @@
 #include "SecurityCamera.h"
 #include "UIController.h"
 #include "Paperwork.h"
+#include "Customers.h"
 
 #include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <GLFW/glfw3.h>
 
+#include <algorithm>
 #include <iostream>
 #include <limits>
 #include <string>
 #include <vector>
 
-// Set up the model, window, input, and renderer before starting the game loop.
 int main() {
     const auto modelPath = findModelPath();
 
@@ -37,6 +38,12 @@ int main() {
         return 1;
     }
 
+    const auto breakerDoor = std::find_if(parts.begin(), parts.end(), [](const Part& part) {
+        return part.name == "BreakerPanelDoor";
+    });
+    const glm::vec3 breakerHinge = breakerDoor == parts.end()
+        ? glm::vec3(0.0f) : breakerDoor->objectOrigin;
+
     std::vector<Part> restaurantParts;
     std::vector<ImportedSecurityCamera> restaurantViews;
     const auto restaurantPath = findRestaurantModelPath(modelPath);
@@ -49,12 +56,28 @@ int main() {
         std::cerr << "Restaurants.glb contains no exported Blender cameras.\n";
     }
 
+    CustomerModels customerModels;
+    const std::array<const char*, static_cast<std::size_t>(CustomerKind::Count)> customerFiles{
+        "customer.glb", "Soda_Hog.glb", "Trenchcoat_Kids.glb", "Smelly_Customer.glb",
+        "Kid_With_Fork.glb", "Old_Man.glb"
+    };
+    std::vector<Part> employeeParts;
+    std::vector<ImportedSecurityCamera> characterCameras;
+    const auto humansPath = modelPath.parent_path() / "humans";
+    const auto employeePath = humansPath / "employee.glb";
+    for (std::size_t i = 0; i < customerFiles.size(); ++i) {
+        if (!loadRestaurantModel(humansPath / customerFiles[i], vertices, customerModels[i], images, characterCameras))
+            std::cerr << "Could not load " << customerFiles[i] << ".\n";
+    }
+    if (!loadRestaurantModel(employeePath, vertices, employeeParts, images, characterCameras)) {
+        std::cerr << "Could not load employee.glb.\n";
+    }
+
     if (glfwInit() != GLFW_TRUE) {
         std::cerr << "Could not initialize GLFW.\n";
         return 1;
     }
 
-    // Request an OpenGL 3.3 window for the renderer.
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
@@ -85,7 +108,6 @@ int main() {
         return 1;
     }
 
-    // GLFW callbacks use this camera state to store mouse movement and pending clicks.
     CameraState camera;
 
     glfwSetWindowUserPointer(window, &camera);
@@ -95,7 +117,6 @@ int main() {
     });
     glfwSetCursorPosCallback(window, onCursorMove);
 
-    // Create the GPU resources once instead of reloading the model each frame.
     RendererState renderer;
     if (!initializeRenderer(renderer, vertices, images, modelPath)) {
         glfwDestroyWindow(window);
@@ -131,9 +152,9 @@ int main() {
                  "Left-click the clipboard and right-click to close it. P or Esc opens pause.\n";
 #endif
 
-    // Initializing the game state and for the time tracking before the main loop
     GameState gameState;
     assignDailyPaperwork(gameState, renderer.paperTextureNames);
+    RestaurantCustomers restaurantCustomers;
     AudioState audio;
     initializeAudio(audio);
     double lastTime = glfwGetTime();
@@ -142,14 +163,17 @@ int main() {
         prepareUIInput(uiController, gameState, camera);
         glfwPollEvents();
 
-        processUIInput(uiController, gameState, camera, securityCamera, window);
+        processUIInput(uiController, gameState, camera, restaurantCustomers, window);
 
-        // --- FEATURE #1:Update delata time and shift timer
         double currentTime = glfwGetTime();
         float deltaTime = static_cast<float>(currentTime - lastTime);
         lastTime = currentTime;
+        if (!gameState.isPaused) {
+            const float target = gameState.breakerPanelOpen ? kBreakerDoorOpenDegrees : 0.0f;
+            const float step = 440.0f * std::max(deltaTime, 0.0f);
+            gameState.breakerDoorAngle += std::clamp(target - gameState.breakerDoorAngle, -step, step);
+        }
 
-        // The input callback saved a left click, so we now check what was clicked.
         if (camera.clickPending) {
             camera.clickPending = false;
             int width = 0, height = 0;
@@ -157,24 +181,62 @@ int main() {
             if (width > 0 && height > 0) {
                 const Ray ray = makeMouseRay(camera, camera.clickX, camera.clickY, width, height);
                 if (gameState.clipboardViewState == ClipboardViewState::OnDesk) {
-                    // If the ray hits more than one box, we use the closest one.
                     float closestDistance = std::numeric_limits<float>::max();
                     std::string closestObject;
                     for (const InteractiveObject& object : interactiveObjects) {
+                        if (object.name == "BreakerSwitch" && gameState.breakerDoorAngle < 95.0f)
+                            continue;
+
+                        Ray objectRay = ray;
+                        if (object.name == "BreakerPanelDoor") {
+                            const glm::mat4 inverse = breakerDoorTransform(breakerHinge, -gameState.breakerDoorAngle);
+                            objectRay.origin = glm::vec3(inverse * glm::vec4(ray.origin, 1.0f));
+                            objectRay.direction = glm::vec3(inverse * glm::vec4(ray.direction, 0.0f));
+                        }
                         float distance = 0.0f;
-                        if (rayIntersectsBox(ray, object.bounds, distance) &&
+                        if (rayIntersectsBox(objectRay, object.bounds, distance) &&
                             distance < closestDistance) {
                             closestDistance = distance;
                             closestObject = object.name;
                         }
                     }
-                    // The matched object name decides which interaction runs.
                     if (closestObject == "Clipboard") {
                         openClipboard(gameState, camera, renderer.paperTextures.size());
+                        playSound(audio, SoundId::ClipboardPickup);
                     } else if (closestObject == "CameraScreen") {
                         securityCamera.nextView();
-                    } else if (closestObject == "FireAlarmBox" && gameState.alarmActive) {
+                        playSound(audio, SoundId::ScreenClick);
+                    } else if (closestObject == "RightFireAlarm") {
                         toggleAlarm(gameState);
+                        playSound(audio, SoundId::OfficeButton);
+                    } else if (closestObject == "ACUp") {
+                        gameState.customers.roomTemp = std::min(90.0f, gameState.customers.roomTemp + 2.0f);
+                        gameState.climateDisplay = ClimateDisplay::Heating;
+                        playSound(audio, SoundId::OfficeButton);
+                    } else if (closestObject == "ACDown") {
+                        gameState.customers.roomTemp = std::max(55.0f, gameState.customers.roomTemp - 2.0f);
+                        gameState.climateDisplay = ClimateDisplay::Cooling;
+                        playSound(audio, SoundId::OfficeButton);
+                    } else if (closestObject == "BreakerSwitch") {
+                        gameState.customers.breakerOff = !gameState.customers.breakerOff;
+                        playSound(audio, SoundId::OfficeButton);
+                    } else if (closestObject == "EmergencyButton") {
+                        gameState.customers.manualSprinklersOn = !gameState.customers.manualSprinklersOn;
+                        if (gameState.customers.manualSprinklersOn)
+                            applyHappinessDelta(gameState, -20.0f, false, "Emergency evacuation!");
+                        playSound(audio, SoundId::OfficeButton);
+                    } else if (closestObject == "PhoneHandset") {
+                        if (answerOfficePhone(gameState))
+                            playSound(audio, SoundId::OfficeButton);
+                    } else if (closestObject == "BreakerPanelDoor") {
+                        gameState.breakerPanelOpen = !gameState.breakerPanelOpen;
+                        playSound(audio, SoundId::OfficeButton);
+                    } else if (closestObject == "SodaMachineSwitch") {
+                        gameState.customers.sodaMachineOff = !gameState.customers.sodaMachineOff;
+                        playSound(audio, SoundId::OfficeButton);
+                    } else if (closestObject == "AlcoholDispenserSwitch") {
+                        gameState.customers.beerTapOff = !gameState.customers.beerTapOff;
+                        playSound(audio, SoundId::OfficeButton);
                     } else if (!closestObject.empty()) {
 #ifdef OMR_VERBOSE_LOGS
                         std::cout << "Clicked: " << closestObject << '\n';
@@ -186,12 +248,11 @@ int main() {
                                                                 interactiveObjects, gameState);
                     if (paperSlot != 0) {
                         clickPaperworkSlot(gameState, paperSlot);
+                        playSound(audio, paperSlot == 12 ? SoundId::PaperworkTask : SoundId::PaperMark);
                     } else {
-                    // Clicking outside the raised clipboard sends it back to the desk.
                     bool clickedClipboard = false;
                     for (const InteractiveObject& object : interactiveObjects) {
                         if (object.name != "Clipboard") continue;
-                        // Undo the clipboard movement before testing its original bounding box.
                         const glm::mat4 model = clipboardModelTransform(object.bounds, gameState.clipboardProgress);
                         const glm::mat4 inverseModel = glm::inverse(model);
                         const glm::vec3 origin = glm::vec3(inverseModel * glm::vec4(ray.origin, 1.0f));
@@ -201,28 +262,40 @@ int main() {
                         clickedClipboard = rayIntersectsBox(localRay, object.bounds, distance);
                         break;
                     }
-                    if (!clickedClipboard && !gameState.paperSliding) closeClipboard(gameState);
+                    if (!clickedClipboard && !gameState.paperSliding) {
+                        closeClipboard(gameState);
+                        playSound(audio, SoundId::ClipboardPutdown);
+                    }
                     }
                 }
             }
         }
-        // Right click closes the clipboard without needing a ray check.
         if (camera.closeClipboardPending) {
             camera.closeClipboardPending = false;
-            if (!gameState.paperSliding) closeClipboard(gameState);
+            if (!gameState.paperSliding) {
+                closeClipboard(gameState);
+                playSound(audio, SoundId::ClipboardPutdown);
+            }
         }
 
         if (screenUIHasMenu(gameState)) deltaTime = 0.0f;
-        // Advance game timers and clipboard movement using the time since last frame.
         updateGame(gameState, window, deltaTime, currentTime);
         updatePaperwork(gameState, deltaTime);
+        updateRestaurantCustomers(restaurantCustomers, gameState, deltaTime);
+        if (restaurantCustomers.pendingArrivalSounds > 0) {
+            playSound(audio, SoundId::CustomerArrive);
+            restaurantCustomers.pendingArrivalSounds = 0;
+        }
+        if (restaurantCustomers.pendingServiceSounds > 0) {
+            playSound(audio, SoundId::CustomerServe);
+            restaurantCustomers.pendingServiceSounds = 0;
+        }
         updateUIController(uiController, gameState, camera, deltaTime);
         if (gameState.clipboardViewState == ClipboardViewState::OnDesk) camera.locked = false;
 
         int width = 0;
         int height = 0;
 
-        // Use the framebuffer size for rendering and skip frames while minimized.
         glfwGetFramebufferSize(window, &width, &height);
 
         if (width == 0 || height == 0) {
@@ -234,6 +307,10 @@ int main() {
             renderRestaurantScene(renderer, restaurantParts,
                                   securityCamera.viewProjection(),
                                   securityCamera.width(), securityCamera.height());
+            renderRestaurantCharacters(renderer, customerModels, gameState, employeeParts,
+                                       restaurantCustomers, securityCamera.viewProjection());
+            if (gameState.sprinklersRunning())
+                renderRestaurantSprinklers(renderer, securityCamera.viewProjection(), restaurantCustomers.employeeAnimationTime);
             securityCamera.endCapture();
         }
         }

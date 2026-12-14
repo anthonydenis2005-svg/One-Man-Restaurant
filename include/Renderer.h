@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GameState.h"
+#include "Customers.h"
 #include "ModelLoader.h"
 
 #include <glad/glad.h>
@@ -10,7 +11,6 @@
 #include <string>
 #include <vector>
 
-// Keeps the OpenGL objects and textures we reuse every frame.
 struct RendererState {
     std::vector<GLuint> textures;
     std::vector<GLuint> paperTextures;
@@ -18,13 +18,18 @@ struct RendererState {
     GLuint program = 0;
     GLuint vao = 0;
     GLuint vbo = 0;
+    GLuint sprinklerVAO = 0;
+    GLuint sprinklerVBO = 0;
+    GLuint coolingTexture = 0;
+    GLuint heatingTexture = 0;
     GLint viewProjectionLocation = -1;
     GLint modelLocation = -1;
     GLint colorLocation = -1;
     GLint texturedLocation = -1;
     GLint paperOverrideLocation = -1;
     GLint textureLocation = -1;
-    GLint cameraScreenLocation = -1;
+    GLint unlitScreenLocation = -1;
+    GLint sprinklerPassLocation = -1;
 };
 
 bool initializeRenderer(
@@ -34,15 +39,11 @@ bool initializeRenderer(
     const std::filesystem::path& modelPath
 );
 
-// Show one Blender model whose name ends in "Text" in front of the camera.
-// Other such models remain hidden until selected. No call is made automatically.
 void spawnText(const std::string& modelName);
 void hideText();
 
-// The renderer and click detection both use this transform for the raised clipboard.
 glm::mat4 clipboardModelTransform(const BoundingBox& originalBounds, float progress);
 
-// Draws the office, including the current clipboard position and paperwork texture.
 void renderFrame(
     const RendererState& renderer,
     const std::vector<Part>& parts,
@@ -59,4 +60,17 @@ void renderRestaurantScene(
     int width, int height
 );
 
+void renderRestaurantSprinklers(const RendererState& renderer,
+                                const glm::mat4& cameraViewProjection, float time);
 void destroyRenderer(const RendererState& renderer);
+
+using CustomerModels = std::array<std::vector<Part>, static_cast<std::size_t>(CustomerKind::Count)>;
+
+void renderRestaurantCharacters(
+    const RendererState& renderer,
+    const CustomerModels& customerModels,
+    const GameState& game,
+    const std::vector<Part>& employeeParts,
+    const RestaurantCustomers& customers,
+    const glm::mat4& cameraViewProjection
+);

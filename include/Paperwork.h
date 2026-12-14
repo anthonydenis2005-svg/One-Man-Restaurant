@@ -25,5 +25,7 @@ void clickPaperworkSlot(GameState& state, int slot);
 void updatePaperwork(GameState& state, float deltaTime);
 
 void restartDailyPaperwork(GameState& state);
+std::size_t appendPhonePaperwork(GameState& state, std::size_t count);
+std::size_t pendingPhonePaperwork(const GameState& state);
 
 const PaperSheet* currentPaperSheet(const GameState& state);

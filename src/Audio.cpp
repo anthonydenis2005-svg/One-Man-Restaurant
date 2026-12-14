@@ -17,15 +17,21 @@ namespace {
         bool isMusic;
     };
 
-    // Add future station/customer audio files here as you expand SoundId in Audio.h
     constexpr std::array<SoundConfig, kSoundCount> kSoundConfigs = { {
-        { "assets/audio/office_ambience.mp3",   true,  true  }, // OfficeAmbience
-        { "assets/audio/fire_alarm.mp3",        true,  false }, // FireAlarm
-        { "assets/audio/sprinklers.mp3",        true,  false }, // Sprinklers
-        { "assets/audio/paperwork_task.mp3",    false, false }, // PaperworkTask
-        { "assets/audio/clipboard_move.mp3",    false, false }, // ClipboardMove
-        { "assets/audio/happiness_penalty.mp3", false, false }, // HappinessPenalty
-        { "assets/audio/game_over.mp3",         false, false }  // GameOver
+        { "assets/audio/office_ambience.mp3",   true,  true  },
+        { "assets/audio/fire_alarm.mp3",        true,  false },
+        { "assets/audio/sprinklers.mp3",        true,  false },
+        { "assets/audio/paperwork_task.wav",    false, false },
+        { "assets/audio/clipboard_move.wav",    false, false },
+        { "assets/audio/happiness_penalty.wav", false, false },
+        { "assets/audio/game_over.wav",          false, false },
+        { "assets/audio/screen_click.wav",       false, false },
+        { "assets/audio/paper_mark.wav",         false, false },
+        { "assets/audio/clipboard_pickup.wav",  false, false },
+        { "assets/audio/clipboard_putdown.wav", false, false },
+        { "assets/audio/office_button.wav",      false, false },
+        { "assets/audio/customer_arrive.wav",   false, false },
+        { "assets/audio/customer_serve.wav",    false, false }
     } };
 
     void setLoopPlaying(ma_sound& sound, bool loaded, bool shouldPlay, float volume) {
@@ -63,7 +69,6 @@ bool initializeAudio(AudioState& audio) {
 
     ma_engine_set_volume(&audio.engine->engine, audio.masterVolume);
 
-    // Pre-load looping sounds if their files exist on disk
     for (std::size_t i = 0; i < kSoundCount; ++i) {
         if (!kSoundConfigs[i].looping) continue;
 
@@ -85,7 +90,7 @@ bool initializeAudio(AudioState& audio) {
         if (res == MA_SUCCESS) {
             ma_sound_set_looping(&audio.engine->loopSounds[i], MA_TRUE);
             audio.engine->loopLoaded[i] = true;
-            std::cout << "[AUDIO] Loaded: " << path << "\n"; // CHANGED: confirms the file loaded
+            std::cout << "[AUDIO] Loaded: " << path << "\n";
         }
         else {
             std::cerr << "[AUDIO] Could not load loop sound: " << path << "\n";
@@ -94,7 +99,7 @@ bool initializeAudio(AudioState& audio) {
 
     audio.initialized = true;
     std::cout << "[AUDIO] Audio engine initialized.\n";
-    std::cout << "[AUDIO] Running from: " << std::filesystem::current_path() << "\n"; // CHANGED: shows the working folder
+    std::cout << "[AUDIO] Running from: " << std::filesystem::current_path() << "\n";
     return true;
 }
 
@@ -123,7 +128,6 @@ void playSound(AudioState& audio, SoundId id) {
     const char* path = kSoundConfigs[index].path;
     if (!std::filesystem::exists(path)) return;
 
-    // ma_engine_play_sound fires overlapping one-shots cleanly without blocking
     ma_engine_play_sound(&audio.engine->engine, path, nullptr);
 }
 
@@ -132,7 +136,6 @@ void syncLoopingAudio(AudioState& audio, const GameState& gameState) {
 
     ma_engine_set_volume(&audio.engine->engine, audio.masterVolume);
 
-    // Pause/resume the entire audio engine cleanly when the game is paused
     if (gameState.isPaused && !audio.engine->wasPaused) {
         ma_engine_stop(&audio.engine->engine);
         audio.engine->wasPaused = true;
@@ -164,7 +167,7 @@ void syncLoopingAudio(AudioState& audio, const GameState& gameState) {
     setLoopPlaying(
         audio.engine->loopSounds[static_cast<std::size_t>(SoundId::Sprinklers)],
         audio.engine->loopLoaded[static_cast<std::size_t>(SoundId::Sprinklers)],
-        activeShift && gameState.customers.sprinklersActive,
+        activeShift && gameState.sprinklersRunning(),
         audio.sfxVolume * 0.7f
     );
 }

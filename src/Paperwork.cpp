@@ -81,10 +81,31 @@ void assignDailyPaperwork(GameState& state, const std::vector<std::string>& pngF
     while (uniqueSheets > 0 && state.paperSheets.size() < sheetCount) {
         state.paperSheets.push_back(state.paperSheets[state.paperSheets.size() % uniqueSheets]);
     }
+    state.dailyPaperworkCount = state.paperSheets.size();
     restartDailyPaperwork(state);
 }
 
+std::size_t appendPhonePaperwork(GameState& state, std::size_t count) {
+    if (state.dailyPaperworkCount == 0) return 0;
+    state.paperSheets.reserve(state.paperSheets.size() + count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::size_t templateIndex = state.paperSheets.size() % state.dailyPaperworkCount;
+        const PaperSheet& original = state.paperSheets[templateIndex];
+        state.paperSheets.push_back({original.filename, original.textureIndex, original.requiredMask});
+    }
+    state.paperworkActive = true;
+    state.selectedPaperTexture = state.paperSheets[state.activePaperIndex].textureIndex;
+    return count;
+}
+
+std::size_t pendingPhonePaperwork(const GameState& state) {
+    const std::size_t finished = std::max(state.dailyPaperworkCount,
+                                         static_cast<std::size_t>(state.paperworkStampedCount));
+    return state.paperSheets.size() > finished ? state.paperSheets.size() - finished : 0;
+}
+
 void restartDailyPaperwork(GameState& state) {
+    state.paperSheets.resize(state.dailyPaperworkCount);
     state.activePaperIndex = 0;
     state.paperSliding = false;
     state.paperSlideProgress = 0.0f;
@@ -167,8 +188,13 @@ void clickPaperworkSlot(GameState& state, int slot) {
     }
     if (slot != 12) return;
 
+    const bool completed = (sheet.checkedMask & sheet.requiredMask) == sheet.requiredMask;
+    if (!completed && state.activePaperIndex >= state.dailyPaperworkCount) {
+        state.paperworkPenaltyFeedback = kPaperworkPenaltyFeedbackSeconds;
+        return;
+    }
     sheet.stamped = true;
-    sheet.completedOnStamp = (sheet.checkedMask & sheet.requiredMask) == sheet.requiredMask;
+    sheet.completedOnStamp = completed;
     ++state.paperworkStampedCount;
     if (sheet.completedOnStamp) ++state.paperworkCorrectCount;
     else state.paperworkPenaltyFeedback = kPaperworkPenaltyFeedbackSeconds;

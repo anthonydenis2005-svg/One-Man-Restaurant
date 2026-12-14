@@ -4,14 +4,16 @@
 #include "Game.h"
 #include "GameState.h"
 #include "Renderer.h"
-#include "SecurityCamera.h"
+#include "Customers.h"
 
 #include <GLFW/glfw3.h>
 
 namespace {
 
-void restartShift(UIController& controller, GameState& game, CameraState& camera) {
-    resetGame(game);
+void startShift(UIController& controller, GameState& game, CameraState& camera,
+                RestaurantCustomers& customers, int day) {
+    resetGame(game, day);
+    resetRestaurantCustomers(customers);
     resetCameraDirection(camera);
     resetScreenUIPan(controller.screenUI);
     hideText();
@@ -23,13 +25,16 @@ void restartShift(UIController& controller, GameState& game, CameraState& camera
 
 void applyMenuAction(UIController& controller, GameState& game,
                      CameraState& camera, GLFWwindow* window,
-                     ScreenUIAction action) {
+                     RestaurantCustomers& customers, ScreenUIAction action) {
     switch (action) {
         case ScreenUIAction::Resume:
             game.isPaused = false;
             break;
         case ScreenUIAction::Restart:
-            restartShift(controller, game, camera);
+            startShift(controller, game, camera, customers, game.currentDay);
+            break;
+        case ScreenUIAction::NextShift:
+            startShift(controller, game, camera, customers, game.currentDay + 1);
             break;
         case ScreenUIAction::Quit:
             glfwSetWindowShouldClose(window, GLFW_TRUE);
@@ -63,7 +68,7 @@ void prepareUIInput(UIController& controller, const GameState& game, CameraState
 }
 
 void processUIInput(UIController& controller, GameState& game, CameraState& camera,
-                    SecurityCamera&, GLFWwindow* window) {
+                    RestaurantCustomers& customers, GLFWwindow* window) {
     const bool pressedP = glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
     const bool pressedEscape = glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
     const bool pressedR = glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS;
@@ -77,15 +82,30 @@ void processUIInput(UIController& controller, GameState& game, CameraState& came
         game.isPaused = !game.isPaused;
         camera.rotating = false;
     }
-    if (game.isPaused && pressedEnter && !controller.priorEnter)
-        game.isPaused = false;
+    if (pressedEnter && !controller.priorEnter) {
+        if (game.shiftCompleted)
+            startShift(controller, game, camera, customers, game.currentDay + 1);
+        else if (game.isPaused)
+            game.isPaused = false;
+    }
     if ((game.gameOver || game.shiftCompleted) && pressedR && !controller.priorR)
-        restartShift(controller, game, camera);
+        startShift(controller, game, camera, customers, game.currentDay);
 
     controller.priorP = pressedP;
     controller.priorEscape = pressedEscape;
     controller.priorR = pressedR;
     controller.priorEnter = pressedEnter;
+
+    const bool pressedRight = glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS;
+    const bool pressedLeft = glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS;
+    if (!screenUIHasMenu(game) && game.clipboardViewState == ClipboardViewState::OnDesk) {
+        if (pressedRight && !controller.priorRight)
+            startScreenUIPan(controller.screenUI, camera, true);
+        else if (pressedLeft && !controller.priorLeft)
+            startScreenUIPan(controller.screenUI, camera, false);
+    }
+    controller.priorRight = pressedRight;
+    controller.priorLeft = pressedLeft;
 
     if (camera.clickPending) {
         int windowWidth = 0, windowHeight = 0;
@@ -97,8 +117,8 @@ void processUIInput(UIController& controller, GameState& game, CameraState& came
             windowWidth, windowHeight, framebufferWidth, framebufferHeight);
         if (action != ScreenUIAction::None) {
             camera.clickPending = false;
-            applyMenuAction(controller, game, camera, window, action);
-        } else if (screenUIHasMenu(game) || screenUIPanActive(controller.screenUI)) {
+            applyMenuAction(controller, game, camera, window, customers, action);
+        } else if (screenUIHasMenu(game) || screenUIPanMoving(controller.screenUI)) {
             camera.clickPending = false;
         }
     }

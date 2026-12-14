@@ -2,6 +2,7 @@
 #include "Camera.h"
 #include "Paperwork.h"
 #include "ShiftClock.h"
+#include "ScreenUI.h"
 
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
@@ -38,7 +39,6 @@
 
 namespace {
 
-// Compile shader code and print an error if OpenGL rejects it.
 GLuint compileShader(GLenum type, const char* source) {
     const GLuint shader = glCreateShader(type);
     glShaderSource(shader, 1, &source, nullptr);
@@ -59,7 +59,6 @@ GLuint compileShader(GLenum type, const char* source) {
     return shader;
 }
 
-// The vertex shader positions the model and the fragment shader handles its colors and lighting.
 GLuint createProgram() {
     constexpr const char* vertexSource =
         "#version 330 core\n"
@@ -92,12 +91,14 @@ GLuint createProgram() {
         "uniform sampler2D uBaseTexture;\n"
         "uniform int uHasTexture;\n"
         "uniform int uOverridePaper;\n"
-        "uniform int uCameraScreen;\n"
+        "uniform int uUnlitScreen;\n"
         "uniform int uAlarmActive;\n"
         "uniform float uAlarmPulse;\n"
         "uniform int uPaperCheckedMask;\n"
         "uniform int uPaperStampMode;\n"
         "uniform int uClockBase;\n"
+        "uniform float uOfficeGlow;\n"
+        "uniform int uSprinklerPass;\n"
         "uniform vec2 uClockCenter;\n"
         "uniform float uClockRadius;\n"
         "out vec4 fragColor;\n"
@@ -107,7 +108,11 @@ GLuint createProgram() {
         "}\n"
         "\n"
         "void main() {\n"
-        "    if (uCameraScreen != 0) {\n"
+        "    if (uSprinklerPass != 0) {\n"
+        "        fragColor = vec4(.56, .86, 1.0, .62);\n"
+        "        return;\n"
+        "    }\n"
+        "    if (uUnlitScreen != 0) {\n"
         "        fragColor = texture(uBaseTexture, vTexCoord);\n"
         "        return;\n"
         "    }\n"
@@ -152,7 +157,7 @@ GLuint createProgram() {
         "    if (uAlarmActive != 0) {\n"
         "        baseColor = mix(baseColor, vec3(1.0, 0.1, 0.1), 0.5 * uAlarmPulse);\n"
         "    }\n"
-        "    fragColor = vec4(baseColor * brightness, 1.0);\n"
+        "    fragColor = vec4(baseColor * brightness + uOfficeGlow * sqrt(max(baseColor, vec3(0.0))), 1.0);\n"
         "}\n";
 
     const GLuint vertex = compileShader(GL_VERTEX_SHADER, vertexSource);
@@ -193,7 +198,6 @@ GLuint createProgram() {
 }
 
 #ifdef _WIN32
-// On Windows, this converts PNG bytes into RGBA pixels for OpenGL.
 bool decodePngWithWic(
     const std::vector<unsigned char>& png,
     std::vector<unsigned char>& rgba,
@@ -245,7 +249,7 @@ bool decodePngWithWic(
 }
 #endif
 
-} // namespace
+}
 
 namespace {
 std::string visibleTextName;
@@ -253,7 +257,7 @@ std::string visibleTextName;
 bool isOverlayText(const std::string& name) {
     return name.size() >= 4 && name.compare(name.size() - 4, 4, "Text") == 0;
 }
-} // namespace
+}
 
 void spawnText(const std::string& modelName) {
     visibleTextName = modelName;
@@ -263,14 +267,12 @@ void hideText() {
     visibleTextName.clear();
 }
 
-// Upload the model textures and vertices, then prepare the OpenGL shaders.
 bool initializeRenderer(
     RendererState& renderer,
     const std::vector<float>& vertices,
     const std::vector<TextureImage>& images,
     const std::filesystem::path& modelPath
 ) {
-    // First upload the textures that were embedded in the GLB.
     renderer.textures.resize(images.size(), 0);
     for (size_t i = 0; i < images.size(); ++i) {
         std::vector<unsigned char> pixels = images[i].rgbaPixels;
@@ -356,7 +358,6 @@ bool initializeRenderer(
     std::cout << "Loaded " << renderer.paperTextures.size() << " clipboard PNG textures.\n";
 #endif
 
-    // Depth testing keeps objects behind other objects from drawing over them.
     glEnable(GL_DEPTH_TEST);
 
     const GLuint program = createProgram();
@@ -381,7 +382,6 @@ bool initializeRenderer(
         GL_STATIC_DRAW
     );
 
-    // Each vertex has 10 floats: position (3), normal (3), UV (2), and paper UV (2).
     glVertexAttribPointer(
         0, 3, GL_FLOAT, GL_FALSE,
         10 * sizeof(float), nullptr
@@ -411,7 +411,6 @@ bool initializeRenderer(
 
     glBindVertexArray(0);
 
-    // Save shader uniform locations so we can update them while drawing each frame.
     renderer.viewProjectionLocation =
         glGetUniformLocation(program, "uViewProjection");
 
@@ -423,11 +422,22 @@ bool initializeRenderer(
         glGetUniformLocation(program, "uHasTexture");
     renderer.textureLocation =
         glGetUniformLocation(program, "uBaseTexture");
-    renderer.cameraScreenLocation = glGetUniformLocation(program, "uCameraScreen");
+    renderer.unlitScreenLocation = glGetUniformLocation(program, "uUnlitScreen");
+    renderer.sprinklerPassLocation = glGetUniformLocation(program, "uSprinklerPass");
+    glGenVertexArrays(1, &renderer.sprinklerVAO);
+    glGenBuffers(1, &renderer.sprinklerVBO);
+    glBindVertexArray(renderer.sprinklerVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, renderer.sprinklerVBO);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
+    glEnableVertexAttribArray(0);
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    renderer.coolingTexture = createClimateDisplayTexture("COOLING", 11, 92, 209);
+    renderer.heatingTexture = createClimateDisplayTexture("HEATING", 194, 26, 14);
     return true;
 }
 
-// Move the clipboard from the desk to a position relative to the camera.
 glm::mat4 clipboardModelTransform(const BoundingBox& originalBounds, float progress) {
     const glm::vec3 originalCenter =
         (originalBounds.min + originalBounds.max) * 0.5f;
@@ -454,16 +464,13 @@ glm::mat4 clipboardModelTransform(const BoundingBox& originalBounds, float progr
 
     const glm::mat4 cameraTransform = glm::inverse(view);
 
-    // Position relative to the camera: X, Y, and distance forward.
     const glm::vec3 destination = glm::vec3(
         cameraTransform * glm::vec4(0.0f, -0.03f, -1.30f, 1.0f)
     );
 
-    // Move smoothly from the desk to the camera.
     const glm::vec3 center =
         glm::mix(originalCenter, destination, eased);
 
-    // Rotate the clipboard to face the camera.
     const glm::quat targetRotation =
         glm::quat_cast(glm::mat3(cameraTransform)) *
         glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
@@ -474,7 +481,6 @@ glm::mat4 clipboardModelTransform(const BoundingBox& originalBounds, float progr
         eased
     );
 
-    // Increase the clipboard size as it approaches the camera.
     const float scale = glm::mix(1.0f, 1.85f, eased);
 
     glm::mat4 model = glm::translate(glm::mat4(1.0f), center);
@@ -510,7 +516,6 @@ glm::mat4 submittedPaperSlideTransform(const Part& source, const Part& deskPaper
 
 }
 
-// Draw every model part, moving the clipboard only when it is open or animating.
 void renderFrame(
     const RendererState& renderer,
     const std::vector<Part>& parts,
@@ -541,7 +546,6 @@ void renderFrame(
 
     glViewport(0, 0, width, height);
 
-    // --- FEATURE #1: FLASH BACKGROUND RED IF ALARM IS ACTIVE ---
     if (gameState.alarmActive) {
         float redPulse = 0.5f + 0.5f * std::sin(static_cast<float>(glfwGetTime()) * 10.0f);
         glClearColor(redPulse, 0.10f, 0.10f, 1.0f);
@@ -570,7 +574,6 @@ void renderFrame(
     glUniform1i(textureLocation, 0);
     glBindVertexArray(vao);
 
-    // Locate the selected text model, if any. Text meshes are not interactive objects.
     glm::vec3 textCenter(0.0f);
     float textWidth = 0.0f;
     int textPartCount = 0;
@@ -599,7 +602,6 @@ void renderFrame(
             glm::vec3(0.0f, 1.0f, 0.0f)
         ));
 
-        // The clipboard stops 1.30 units away; put text 1.05 units away.
         const float textScale = 0.65f / std::max(0.000001f, textWidth);
         textModel =
             cameraWorld *
@@ -609,7 +611,20 @@ void renderFrame(
             glm::translate(glm::mat4(1.0f), -textCenter);
     }
 
-    // Each part uses its own color and texture, but clipboard parts share one transform.
+    const auto door = std::find_if(parts.begin(), parts.end(), [](const Part& part) {
+        return part.name == "BreakerPanelDoor";
+    });
+    const glm::mat4 doorModel = door == parts.end() ? glm::mat4(1.0f)
+        : breakerDoorTransform(door->objectOrigin, gameState.breakerDoorAngle);
+    const GLint glowLocation = glGetUniformLocation(program, "uOfficeGlow");
+    GLuint climateTexture = 0;
+    if (gameState.climateDisplay == ClimateDisplay::Cooling)
+        climateTexture = renderer.coolingTexture;
+    else if (gameState.climateDisplay == ClimateDisplay::Heating)
+        climateTexture = renderer.heatingTexture;
+    const bool phoneBlinkOn = gameState.phoneTimeLeft > 0.0f &&
+        std::fmod(gameState.phoneTimeLeft, 0.75f) >= 0.30f;
+
     for (const Part& part : parts) {
         const bool animatedClipboard = part.interactiveName == "Clipboard" &&
             gameState.clipboardViewState != ClipboardViewState::OnDesk;
@@ -634,6 +649,24 @@ void renderFrame(
             model = clockHandTransform(part, gameState, part.name == "ClockHour");
         }
 
+        if (part.interactiveName == "BreakerPanelDoor")
+            model = doorModel;
+
+        const bool poweredRocker =
+            (part.name == "SodaMachineSwitch" && !gameState.customers.sodaMachineOff) ||
+            (part.name == "AlcoholDispenserSwitch" && !gameState.customers.beerTapOff);
+        if (poweredRocker) {
+            model = glm::translate(model, part.objectOrigin);
+            model = glm::rotate(model, glm::radians(26.0f), glm::vec3(0, 0, 1));
+            model = glm::translate(model, -part.objectOrigin);
+        }
+        float glow = poweredRocker ? 0.56f : 0.0f;
+        if (part.name == "Red_Indicator_Light" && phoneBlinkOn)
+            glow = 1.15f;
+        if (part.name == "Alarm_Light" && gameState.alarmActive)
+            glow = alarmPulse * 0.75f;
+        glUniform1f(glowLocation, glow);
+
         glUniformMatrix4fv(
             renderer.modelLocation,
             1,
@@ -647,7 +680,6 @@ void renderFrame(
             texture = renderer.textures[part.baseColorTextureIndex];
         }
 
-        // Only the clipboard paper gets replaced with the selected PNG.
         const bool overridePaper = part.isClipboardPaper &&
             gameState.selectedPaperTexture >= 0 &&
             static_cast<size_t>(gameState.selectedPaperTexture) < renderer.paperTextures.size();
@@ -658,9 +690,11 @@ void renderFrame(
 
         const bool isCameraScreen =
             (part.name == "CameraScreen" || part.interactiveName == "CameraScreen") && monitorTexture != 0;
+        const bool isClimateScreen = part.name == "Temperature_Text_Plane" && climateTexture != 0;
         if (isCameraScreen) texture = monitorTexture;
+        if (isClimateScreen) texture = climateTexture;
         glBindTexture(GL_TEXTURE_2D, texture);
-        glUniform1i(renderer.cameraScreenLocation, isCameraScreen ? 1 : 0);
+        glUniform1i(renderer.unlitScreenLocation, isCameraScreen || isClimateScreen);
         glUniform1i(texturedLocation, texture != 0 ? 1 : 0);
         glUniform1i(renderer.paperOverrideLocation, overridePaper ? 1 : 0);
         int checkedMask = 0;
@@ -677,15 +711,18 @@ void renderFrame(
             glUniform2f(clockCenterLocation, part.center.x, part.center.y);
             glUniform1f(clockRadiusLocation, 0.5f * part.modelWidth);
         }
-        const glm::vec3 handColor = part.name == "ClockHour"
-            ? glm::vec3(0.98f, 0.93f, 0.78f)
-            : part.name == "ClockMinute"
-                ? glm::vec3(0.96f, 0.85f, 0.63f)
-                : part.color;
-        glUniform3fv(colorLocation, 1, glm::value_ptr(handColor));
+        glm::vec3 color = part.color;
+        if (part.name == "ClockHour")
+            color = glm::vec3(0.98f, 0.93f, 0.78f);
+        else if (part.name == "ClockMinute")
+            color = glm::vec3(0.96f, 0.85f, 0.63f);
+        else if (part.name == "BreakerSwitch" && gameState.customers.breakerOff)
+            color = glm::vec3(0.92f, 0.19f, 0.17f);
+        glUniform3fv(colorLocation, 1, glm::value_ptr(color));
         glDrawArrays(GL_TRIANGLES, part.first, part.count);
     }
 
+    glUniform1f(glowLocation, 0.0f);
     if (deskPaper) {
         glUniform1i(clockBaseLocation, 0);
         const GLint checkedLocation = glGetUniformLocation(program, "uPaperCheckedMask");
@@ -699,7 +736,7 @@ void renderFrame(
                                             glm::vec3(0.0f, 0.003f * static_cast<float>(i+1), 0.0f));
             glUniformMatrix4fv(renderer.modelLocation, 1, GL_FALSE, glm::value_ptr(tableTransform));
             glBindTexture(GL_TEXTURE_2D, renderer.paperTextures[sheet.textureIndex]);
-            glUniform1i(renderer.cameraScreenLocation, 0);
+            glUniform1i(renderer.unlitScreenLocation, 0);
             glUniform1i(renderer.texturedLocation, 1);
             glUniform1i(renderer.paperOverrideLocation, 1);
             glUniform1i(checkedLocation, static_cast<int>(sheet.checkedMask));
@@ -710,7 +747,6 @@ void renderFrame(
     }
 }
 
-// Free the textures, shaders, and buffers before the window closes.
 void destroyRenderer(const RendererState& renderer) {
     const GLuint vbo = renderer.vbo;
     const GLuint vao = renderer.vao;
@@ -726,6 +762,10 @@ void destroyRenderer(const RendererState& renderer) {
 
     glDeleteBuffers(1, &vbo);
     glDeleteVertexArrays(1, &vao);
+    glDeleteVertexArrays(1, &renderer.sprinklerVAO);
+    glDeleteBuffers(1, &renderer.sprinklerVBO);
+    glDeleteTextures(1, &renderer.coolingTexture);
+    glDeleteTextures(1, &renderer.heatingTexture);
     glDeleteProgram(program);
 }
 void renderRestaurantScene(
@@ -744,7 +784,7 @@ void renderRestaurantScene(
                        glm::value_ptr(cameraViewProjection));
     glUniformMatrix4fv(renderer.modelLocation, 1, GL_FALSE,
                        glm::value_ptr(glm::mat4(1.0f)));
-    glUniform1i(renderer.cameraScreenLocation, 0);
+    glUniform1i(renderer.unlitScreenLocation, 0);
     glUniform1i(renderer.paperOverrideLocation, 0);
     glUniform1i(glGetUniformLocation(renderer.program, "uClockBase"), 0);
     glActiveTexture(GL_TEXTURE0);
@@ -760,6 +800,116 @@ void renderRestaurantScene(
         glUniform1i(renderer.texturedLocation, texture ? 1 : 0);
         glUniform3fv(renderer.colorLocation, 1, glm::value_ptr(part.color));
         glDrawArrays(GL_TRIANGLES, part.first, part.count);
+    }
+    glBindVertexArray(0);
+}
+
+
+void renderRestaurantSprinklers(const RendererState& renderer,
+                                const glm::mat4& cameraViewProjection, float time) {
+    constexpr int headsAcross = 5;
+    constexpr int headRows = 3;
+    constexpr int dropsPerHead = 96;
+    std::vector<glm::vec3> spray;
+    spray.reserve(headsAcross * headRows * dropsPerHead * 2);
+    for (int row = 0; row < headRows; ++row) {
+        for (int col = 0; col < headsAcross; ++col) {
+            const glm::vec3 head(-5.2f + 2.6f * col, 2.88f, -.95f + 2.35f * row);
+            for (int drop = 0; drop < dropsPerHead; ++drop) {
+                const float phase = static_cast<float>((drop * 37 + row * 13 + col * 7) % 96) / 96.0f;
+                const float speed = .80f + .07f * (drop % 6);
+                const float age = std::fmod(time * speed + phase, 1.0f);
+                const float angle = glm::radians(22.5f * (drop % 16) + 5.0f * (drop / 16));
+                const float spread = .35f + .18f * (drop % 7);
+                const float xSpeed = std::cos(angle) * spread;
+                const float zSpeed = std::sin(angle) * spread;
+                const float tailAge = std::max(0.0f, age - .041f);
+                spray.push_back(head + glm::vec3(xSpeed * age, -.38f * age - 2.48f * age * age, zSpeed * age));
+                spray.push_back(head + glm::vec3(xSpeed * tailAge,
+                    -.38f * tailAge - 2.48f * tailAge * tailAge, zSpeed * tailAge));
+            }
+        }
+    }
+
+    const glm::mat4 model(1.0f);
+    glUseProgram(renderer.program);
+    glUniformMatrix4fv(renderer.viewProjectionLocation, 1, GL_FALSE,
+                       glm::value_ptr(cameraViewProjection));
+    glUniformMatrix4fv(renderer.modelLocation, 1, GL_FALSE, glm::value_ptr(model));
+    glUniform1i(renderer.sprinklerPassLocation, 1);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glBindVertexArray(renderer.sprinklerVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, renderer.sprinklerVBO);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(spray.size() * sizeof(glm::vec3)),
+                 spray.data(), GL_STREAM_DRAW);
+    glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(spray.size()));
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glUniform1i(renderer.sprinklerPassLocation, 0);
+}
+
+void renderRestaurantCharacters(
+    const RendererState& renderer,
+    const CustomerModels& customerModels,
+    const GameState& game,
+    const std::vector<Part>& employeeParts,
+    const RestaurantCustomers& customers,
+    const glm::mat4& cameraViewProjection
+) {
+    glUseProgram(renderer.program);
+    glUniformMatrix4fv(renderer.viewProjectionLocation, 1, GL_FALSE,
+                       glm::value_ptr(cameraViewProjection));
+    glUniform1i(glGetUniformLocation(renderer.program, "uAlarmActive"), 0);
+    glUniform1i(glGetUniformLocation(renderer.program, "uClockBase"), 0);
+    glUniform1i(renderer.unlitScreenLocation, 0);
+    glUniform1i(renderer.paperOverrideLocation, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glUniform1i(renderer.textureLocation, 0);
+    glBindVertexArray(renderer.vao);
+
+    const auto draw = [&](const std::vector<Part>& body, const glm::mat4& model,
+                          bool hideOdor, float teethTime) {
+        for (const Part& part : body) {
+            if (hideOdor && part.name.rfind("Odor_Wisp_", 0) == 0) continue;
+            glm::mat4 partModel = model;
+            if (teethTime > 0.0f && part.name.rfind("Denture", 0) == 0 && part.name != "Denture_Hand") {
+                if (teethTime >= 0.8f) continue;
+                const glm::vec3 throwOffset(-0.25f * teethTime,
+                    1.25f * teethTime - 2.1f * teethTime * teethTime, -1.9f * teethTime);
+                partModel = glm::translate(glm::mat4(1.0f), throwOffset) * model;
+            }
+            glUniformMatrix4fv(renderer.modelLocation, 1, GL_FALSE, glm::value_ptr(partModel));
+            GLuint texture = 0;
+            if (part.baseColorTextureIndex >= 0 &&
+                static_cast<std::size_t>(part.baseColorTextureIndex) < renderer.textures.size()) {
+                texture = renderer.textures[part.baseColorTextureIndex];
+            }
+            glBindTexture(GL_TEXTURE_2D, texture);
+            glUniform1i(renderer.texturedLocation, texture != 0 ? 1 : 0);
+            glUniform3fv(renderer.colorLocation, 1, glm::value_ptr(part.color));
+            glDrawArrays(GL_TRIANGLES, part.first, part.count);
+        }
+    };
+
+    if (!employeeParts.empty()) {
+        const float idleBob = 0.018f * std::sin(customers.employeeAnimationTime * 2.2f);
+        const glm::mat4 model = glm::translate(glm::mat4(1.0f),
+            glm::vec3(1.15f, idleBob, -0.64f));
+        draw(employeeParts, model, false, 0.0f);
+    }
+    for (const RestaurantVisitor& visitor : customers.visitors) {
+        const float bob = visitor.moving ? 0.07f * std::abs(std::sin(visitor.movementTime * 8.5f)) : 0.0f;
+        const float yaw = std::atan2(visitor.direction.x, visitor.direction.z);
+        const glm::mat4 model = glm::translate(glm::mat4(1.0f), visitor.position +
+                glm::vec3(0.0f, bob, 0.0f)) *
+            glm::rotate(glm::mat4(1.0f), yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+        const auto& parts = customerModels[static_cast<std::size_t>(visitor.kind)];
+        const bool hideOdor = visitor.kind == CustomerKind::Smelly && game.customers.smellyCustomerWashed;
+        draw(parts.empty() ? customerModels.front() : parts, model, hideOdor, visitor.teethThrowTime);
     }
     glBindVertexArray(0);
 }

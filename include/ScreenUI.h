@@ -8,7 +8,7 @@
 #include <array>
 #include <string>
 
-constexpr float kOfficePanAngleDegrees = 70.0f;
+constexpr float kOfficePanAngleDegrees = 56.0f;
 constexpr float kOfficePanSpeedDegreesPerSecond = 150.0f;
 
 constexpr const char* kUIFontFamily = "Georgia";
@@ -16,7 +16,7 @@ constexpr const char* kUIFontFamily = "Georgia";
 constexpr const char* kUIFontFilePath = "";
 
 enum class ScreenUIAction {
-    None, Resume, Restart, Quit, PanRight, PanCenter
+    None, Resume, Restart, NextShift, Quit, PanRight, PanCenter
 };
 
 struct ScreenUIVertex {
@@ -51,6 +51,7 @@ struct ScreenUI {
     bool lookingRight = false;
     float panDegrees = 0.0f;
     float panBaseYaw = kInitialCameraYaw;
+    float panBasePitch = kInitialCameraPitch;
     std::vector<ScreenUIVertex> vertices;
 };
 
@@ -59,6 +60,8 @@ void destroyScreenUI(ScreenUI& ui);
 
 bool screenUIHasMenu(const GameState& game);
 bool screenUIPanActive(const ScreenUI& ui);
+bool screenUIPanMoving(const ScreenUI& ui);
+GLuint createClimateDisplayTexture(const char* label, unsigned char red, unsigned char green, unsigned char blue);
 
 ScreenUIAction hitTestScreenUI(const ScreenUI& ui, const GameState& game,
                                double mouseX, double mouseY,

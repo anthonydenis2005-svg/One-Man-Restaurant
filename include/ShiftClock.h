@@ -5,8 +5,8 @@
 
 #include <glm/glm.hpp>
 
-constexpr float kShiftStartHour = 9.0f;
-constexpr float kShiftEndHour = 17.0f;
+constexpr float kShiftStartHour = 12.0f;
+constexpr float kShiftEndHour = 18.0f;
 
 float getShiftClockHour(const GameState& gameState);
 

@@ -1,4 +1,7 @@
 #include "ScreenUI.h"
+#include "Game.h"
+#include "Paperwork.h"
+#include "ShiftClock.h"
 
 #include <GLFW/glfw3.h>
 
@@ -58,25 +61,24 @@ bool inRect(float px, float py, float x, float y, float w, float h) {
 }
 
 int menuButtonCount(const GameState& state) {
-    return state.isPaused && !state.gameOver && !state.shiftCompleted ? 3 : 2;
+    return state.gameOver ? 2 : 3;
 }
 
 ScreenUIAction actionForButton(const GameState& state, int button) {
-    if (state.isPaused && !state.gameOver && !state.shiftCompleted) {
-        if (button == 0) return ScreenUIAction::Resume;
-        if (button == 1) return ScreenUIAction::Restart;
-        return ScreenUIAction::Quit;
-    }
-    return button == 0 ? ScreenUIAction::Restart : ScreenUIAction::Quit;
+    if (state.gameOver)
+        return button == 0 ? ScreenUIAction::Restart : ScreenUIAction::Quit;
+    if (button == 0)
+        return state.shiftCompleted ? ScreenUIAction::NextShift : ScreenUIAction::Resume;
+    return button == 1 ? ScreenUIAction::Restart : ScreenUIAction::Quit;
 }
 
 const char* labelForButton(const GameState& state, int button) {
-    if (state.isPaused && !state.gameOver && !state.shiftCompleted) {
-        if (button == 0) return "CONTINUE";
-        if (button == 1) return "RESTART SHIFT";
-        return "QUIT GAME";
+    switch (actionForButton(state, button)) {
+        case ScreenUIAction::Resume: return "CONTINUE";
+        case ScreenUIAction::NextShift: return "NEXT SHIFT";
+        case ScreenUIAction::Restart: return "RESTART SHIFT";
+        default: return "QUIT GAME";
     }
-    return button == 0 ? "RESTART SHIFT" : "QUIT GAME";
 }
 
 using Glyph = std::array<unsigned char, 7>;
@@ -372,9 +374,13 @@ void menu(ScreenUI& ui, const Layout& layout, const GameState& game,
 
     const char* title = game.gameOver ? "YOU'RE FIRED" :
                         game.shiftCompleted ? "SHIFT COMPLETED" : "GAME PAUSED";
-    const char* subtitle = game.gameOver ? "CUSTOMER SATISFACTION REACHED ZERO" :
-                           game.shiftCompleted ? "END OF SHIFT REPORT" :
-                                                 "MANAGER'S DESK";
+    const char* subtitle = "MANAGER'S DESK";
+    if (game.missedPaperworkDeadline)
+        subtitle = "REQUIRED PAPERWORK UNFINISHED";
+    else if (game.gameOver)
+        subtitle = "CUSTOMER SATISFACTION REACHED ZERO";
+    else if (game.shiftCompleted)
+        subtitle = "6:00 PM - END OF SHIFT REPORT";
 
     pixelText(ui, "ONE MAN RESTAURANT", layout.centerX,
               paperY + 37*s, 1.85f*s, kMuted, true);
@@ -405,14 +411,10 @@ void menu(ScreenUI& ui, const Layout& layout, const GameState& game,
                   y + 12.5f*s, 3.10f*s, kInk, true);
     }
 
-    const char* footer = game.isPaused && !game.gameOver && !game.shiftCompleted ?
-                         "ESC OR P TO RESUME" : "R TO RESTART";
+    const char* footer = game.shiftCompleted ? "ENTER FOR NEXT SHIFT" :
+                         game.gameOver ? "R TO RESTART" : "ESC OR P TO RESUME";
     pixelText(ui, footer, layout.centerX, paperY + paperH - 34*s,
               1.75f*s, kMuted, true);
-}
-
-int stressLevel(const GameState&) {
-    return 0;
 }
 
 void hud(ScreenUI& ui, const Layout& layout, const GameState& game,
@@ -434,20 +436,70 @@ void hud(ScreenUI& ui, const Layout& layout, const GameState& game,
     const float stressX = x;
     const float stressY = y + 54*s;
     rectangle(ui, stressX - 9*s, stressY - 7*s, 151*s, 36*s, hudPanel);
-    const int stress = stressLevel(game);
+    char dayLabel[32]{};
+    std::snprintf(dayLabel, sizeof(dayLabel), "Day %d", game.currentDay);
+    rectangle(ui, x + 151*s, stressY - 7*s, 68*s, 36*s, hudPanel);
+    pixelText(ui, dayLabel, x + 185*s, stressY - 2*s, 1.5f*s, kWhite, true);
+    const int clockMinutes = static_cast<int>(getShiftClockHour(game) * 60.0f);
+    const int hour = clockMinutes / 60 - 12;
+    char clockLabel[24]{};
+    std::snprintf(clockLabel, sizeof(clockLabel), "%d:%02d PM", hour == 0 ? 12 : hour, clockMinutes % 60);
+    pixelText(ui, clockLabel, x + 185*s, stressY + 13*s, 1.15f*s, kWhite, true);
+    const int stress = getStressLevel(game);
     for (int i=0; i<4; ++i) {
         const float bx = stressX + i*32*s;
         const Color filled = i < 2 ? Color{0.67f, 0.86f, 0.58f, 0.98f} :
                              i == 2 ? Color{0.98f, 0.80f, 0.43f, 0.98f} :
                                       Color{0.97f, 0.40f, 0.36f, 0.98f};
-        rectangle(ui, bx, stressY + 4*s, 26*s, 12*s,
+        rectangle(ui, bx, stressY + 1*s, 26*s, 8*s,
                   i < stress ? filled : Color{0.33f, 0.31f, 0.28f, 0.72f});
+    }
+
+    pixelText(ui, "STRESS", x, stressY + 13*s, 1.15f*s, kWhite);
+
+    const std::size_t extraPages = pendingPhonePaperwork(game);
+    if (extraPages > 0) {
+        char paperwork[64]{};
+        std::snprintf(paperwork, sizeof(paperwork), "REQUIRED PAGES: %zu", extraPages);
+        rectangle(ui, x - 9*s, stressY + 35*s, 228*s, 29*s, hudPanel);
+        pixelText(ui, paperwork, x, stressY + 41*s, 1.35f*s, kWhite);
+    }
+
+    const char* incident = nullptr;
+    if (game.customers.kidWithForkActive)
+        incident = "FORK KID - TURN OFF BREAKER";
+    else if (game.customers.trenchcoatKidsActive && !game.customers.beerTapOff)
+        incident = "TRENCH-COAT KIDS - TURN OFF ALCOHOL";
+    else if (game.customers.smellyCustomerActive && !game.customers.smellyCustomerWashed)
+        incident = "SMELLY CUSTOMER - USE SPRINKLERS";
+    else if (game.customers.sodaHogActive && !game.customers.sodaMachineOff && !game.sprinklersRunning())
+        incident = "SODA HOG - TURN OFF SODA";
+    if (incident) {
+        constexpr float panelWidth = 530.0f;
+        const float center = layout.width * 0.5f;
+        rectangle(ui, center - panelWidth * s * 0.5f, 14*s, panelWidth*s, 36*s, hudPanel);
+        pixelText(ui, incident, center, 23*s, 1.65f*s, kWhite, true);
+    }
+
+    if (game.phoneTimeLeft > 0.0f || game.missedCallNoticeTime > 0.0f) {
+        char phoneStatus[70]{};
+        if (game.phoneTimeLeft > 0.0f) {
+            std::snprintf(phoneStatus, sizeof(phoneStatus), "PHONE RINGING - ANSWER IN %d S",
+                          static_cast<int>(std::ceil(game.phoneTimeLeft)));
+        } else {
+            std::snprintf(phoneStatus, sizeof(phoneStatus), "MISSED CALL - %zu PAGES ADDED", game.missedCallPageCount);
+        }
+        const float center = layout.width * 0.5f;
+        const float bannerY = incident ? 55.0f*s : 14.0f*s;
+        rectangle(ui, center - 265*s, bannerY, 530*s, 36*s, hudPanel);
+        pixelText(ui, phoneStatus, center, bannerY + 9*s, 1.65f*s, kWhite, true);
     }
 
     if (game.paperworkPenaltyFeedback > 0.0f) {
         const float fade = std::min(1.0f, game.paperworkPenaltyFeedback / 0.4f);
         const float rise = (1.35f - game.paperworkPenaltyFeedback) * 18.0f * s;
-        pixelText(ui, "-PENALTY", layout.width * 0.50f,
+        const char* feedback = game.activePaperIndex >= game.dailyPaperworkCount ? "CHECK REQUIRED BOXES" : "-PENALTY";
+        pixelText(ui, feedback, layout.width * 0.50f,
                   layout.height * 0.42f - rise, 2.8f*s,
                   Color{0.98f, 0.18f, 0.15f, fade}, true);
     }
@@ -601,9 +653,52 @@ ScreenUIAction hitTestScreenUI(const ScreenUI& ui, const GameState& game,
     return ScreenUIAction::None;
 }
 
+bool screenUIPanMoving(const ScreenUI& ui) {
+    const float target = ui.lookingRight ? kOfficePanAngleDegrees : 0.0f;
+    return std::abs(ui.panDegrees - target) > 0.01f;
+}
+
+GLuint createClimateDisplayTexture(const char* label, unsigned char red, unsigned char green, unsigned char blue) {
+    constexpr int width = 54;
+    constexpr int height = 16;
+    std::vector<unsigned char> pixels(width * height * 4);
+    for (int i = 0; i < width * height; ++i) {
+        pixels[i * 4] = red;
+        pixels[i * 4 + 1] = green;
+        pixels[i * 4 + 2] = blue;
+        pixels[i * 4 + 3] = 255;
+    }
+    for (int letter = 0; letter < 7; ++letter) {
+        const Glyph rows = glyph(label[letter]);
+        for (int row = 0; row < 7; ++row) {
+            for (int col = 0; col < 5; ++col) {
+                if ((rows[row] & (1 << (4 - col))) == 0) continue;
+                const int x = 7 + letter * 6 + col;
+                const int y = 11 - row;
+                const int pixel = (y * width + x) * 4;
+                pixels[pixel] = 247;
+                pixels[pixel + 1] = 252;
+                pixels[pixel + 2] = 255;
+            }
+        }
+    }
+
+    GLuint texture = 0;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return texture;
+}
+
 void startScreenUIPan(ScreenUI& ui, CameraState& camera, bool lookingRight) {
     if (lookingRight && !ui.lookingRight && std::abs(ui.panDegrees) < 0.01f) {
         ui.panBaseYaw = camera.yaw;
+        ui.panBasePitch = camera.pitch;
     }
     ui.lookingRight = lookingRight;
     camera.rotating = false;
@@ -612,19 +707,24 @@ void startScreenUIPan(ScreenUI& ui, CameraState& camera, bool lookingRight) {
 void updateScreenUIPan(ScreenUI& ui, CameraState& camera, float deltaTime) {
     const bool wasPanning = screenUIPanActive(ui);
     const float target = ui.lookingRight ? kOfficePanAngleDegrees : 0.0f;
-    const float step = std::max(0.0f, kOfficePanSpeedDegreesPerSecond) * std::max(0.0f, deltaTime);
+    const float speed = kOfficePanSpeedDegreesPerSecond * (ui.lookingRight ? 1.25f : 1.0f);
+    const float step = speed * std::max(0.0f, deltaTime);
     if (std::abs(ui.panDegrees - target) <= step)
         ui.panDegrees = target;
     else
         ui.panDegrees += ui.panDegrees < target ? step : -step;
-    if (wasPanning || screenUIPanActive(ui))
+    if (wasPanning || screenUIPanActive(ui)) {
         camera.yaw = ui.panBaseYaw + ui.panDegrees;
+        const float pitchOffset = 12.0f * ui.panDegrees / kOfficePanAngleDegrees;
+        camera.pitch = std::clamp(ui.panBasePitch + pitchOffset, -89.0f, 89.0f);
+    }
 }
 
 void resetScreenUIPan(ScreenUI& ui) {
     ui.lookingRight = false;
     ui.panDegrees = 0.0f;
     ui.panBaseYaw = kInitialCameraYaw;
+    ui.panBasePitch = kInitialCameraPitch;
 }
 
 void renderScreenUI(ScreenUI& ui, const GameState& game,

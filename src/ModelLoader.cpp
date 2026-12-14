@@ -25,7 +25,6 @@
 
 namespace {
 
-// Check object name prefixes without worrying about uppercase or lowercase letters.
 bool beginsWith(const std::string& name, const std::string& prefix) {
     if (name.size() < prefix.size()) return false;
     for (size_t i = 0; i < prefix.size(); ++i) {
@@ -35,12 +34,19 @@ bool beginsWith(const std::string& name, const std::string& prefix) {
     return true;
 }
 
-// Decide which Blender objects get clickable bounding boxes. Board and Paper share one Clipboard box.
 std::string interactionGroup(const std::string& name) {
         if (name == "Board" || name == "ClipPaper")
             return "Clipboard";
         if (name == "CameraScreen")
             return "CameraScreen";
+        static const std::vector<std::string> rightControls{
+            "RightFireAlarm", "ACUp", "ACDown", "BreakerSwitch",
+            "EmergencyButton", "PhoneHandset", "BreakerPanelDoor",
+            "SodaMachineSwitch", "AlcoholDispenserSwitch"
+        };
+        for (const std::string& control : rightControls) {
+            if (name == control) return control;
+        }
 
         if (name == "FireAlarm" || name == "FireAlarmSwitch")
             return "FireAlarmBox";
@@ -59,7 +65,6 @@ std::string interactionGroup(const std::string& name) {
         return {};
 }
 
-// Expand a box to include another vertex of the model.
 void extendBounds(BoundingBox& box, const glm::vec3& position) {
     box.min = glm::min(box.min, position);
     box.max = glm::max(box.max, position);
@@ -71,9 +76,8 @@ BoundingBox emptyBounds() {
     return {glm::vec3(hi), glm::vec3(lo)};
 }
 
-} // namespace
+}
 
-// Look for the GLB inside assets/models, starting from the project or executable folder.
 std::filesystem::path findModelPath() {
     std::vector<std::filesystem::path> startingDirectories{
         std::filesystem::current_path()
@@ -114,7 +118,6 @@ std::filesystem::path findModelPath() {
     return {};
 }
 
-// Assimp reads the GLB scene so we can extract meshes, materials, and object names.
 static bool loadSceneModel(
     const std::filesystem::path& path,
     std::vector<float>& vertices,
@@ -147,7 +150,6 @@ static bool loadSceneModel(
     if (importedCameras) importedCameras->clear();
 
     const size_t imageOffset = images.size();
-    // Embedded GLB textures may already be pixels or may still be encoded image files.
     images.resize(imageOffset + scene->mNumTextures);
     for (unsigned int i = 0; i < scene->mNumTextures; ++i) {
         const aiTexture* texture = scene->mTextures[i];
@@ -169,10 +171,8 @@ static bool loadSceneModel(
         }
     }
 
-    // Parts with the same interaction name are combined into one bounding box.
     std::map<std::string, BoundingBox> groups;
 
-    // Visit every node and apply its parent transforms so bounds line up with the scene.
     std::function<void(const aiNode*, const aiMatrix4x4&, const std::string&)> visit;
     visit = [&](const aiNode* node, const aiMatrix4x4& parent, const std::string& parentGroup) {
         const aiMatrix4x4 transform = parent * node->mTransformation;
@@ -190,7 +190,6 @@ static bool loadSceneModel(
             const std::string groupName = interactionGroup(name).empty()
                 ? currentGroup : interactionGroup(name);
 
-            // Save the mesh name, material, and the first vertex used by this part.
             Part part;
             part.name = name;
             part.interactiveName = groupName;
@@ -227,18 +226,15 @@ static bool loadSceneModel(
                 }
             }
 
-            // Find the mesh bounds after all Blender transforms have been applied.
             BoundingBox meshBounds = emptyBounds();
             for (unsigned int i = 0; i < mesh->mNumVertices; ++i) {
                 const aiVector3D transformed = transform * mesh->mVertices[i];
                 extendBounds(meshBounds, glm::vec3(transformed.x, transformed.y, transformed.z));
             }
 
-            // Paper gets its own texture coordinates so a PNG can cover the page.
             const float paperWidth = std::max(0.000001f, meshBounds.max.x - meshBounds.min.x);
             const float paperLength = std::max(0.000001f, meshBounds.max.z - meshBounds.min.z);
 
-            // Each vertex stores position, normal, regular UV, and paperwork UV.
             for (unsigned int faceIndex = 0; faceIndex < mesh->mNumFaces; ++faceIndex) {
                 const aiFace& face = mesh->mFaces[faceIndex];
                 if (face.mNumIndices != 3) continue;
@@ -266,7 +262,6 @@ static bool loadSceneModel(
                 }
             }
 
-            // Add the finished part and extend its shared interaction box.
             if (part.count > 0) {
                 part.center = (meshBounds.min + meshBounds.max) * 0.5f;
                 part.modelWidth = std::max(0.000001f, meshBounds.max.x - meshBounds.min.x);
@@ -284,7 +279,6 @@ static bool loadSceneModel(
         }
     };
 
-    // Turn the collected bounds into clickable objects for main.cpp.
     visit(scene->mRootNode, aiMatrix4x4(), {});
     if (interactiveObjects) {
         for (const auto& entry : groups) {
